@@ -11,6 +11,14 @@ Detailed logs kept separately:
 
 ## Log
 
+**2026-11-24 — `01f_PyreBuild.ipynb` dials**
+- First cell lists every setting with its options. New: `IGNITION_CAUSE` (human / natural / all),
+  `FOD_YEARS`, `EPISODE_POOL` (now wired; it was set but unused), `EPISODE_RANK`, `FLAMMAP_SCENARIO`.
+- Ignition density grid is built from fires that reached 100 acres (`FOD_MIN_CLASS = "D"`, was `"C"`), read
+  with `load_fod`. In the 30 km smoothing window: 52 human, 19 natural, 17 undetermined.
+- Ensemble products and ignition folders are named by `EP_TAG` / `IGN_TAG`; wind cubes carry their length.
+- On this landscape the `"fod"` and `"fast_fires"` pools hold 2 and 0 seven-day windows at p97 since 2016.
+
 **2026-11-23 / 24 — pyretechnics audit, shadow review, example notebook**
 - Audit prompted by the ELMFIRE 1.1 release. Ten fixes for errors that could give a wrong result silently
   (ignition reprojection, short weather arrays, required crown gate, cross-arm grid checks, one-arm and
@@ -69,9 +77,10 @@ Detailed logs kept separately:
 ## In progress
 
 The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
-1. Suppression review — keep to the engines' built-in functionality; *(decision)* on the flame-length gate and
-   the median SDI fill, which are our additions.
-2. Items that change a reported number *(decision each)*: HRRR wind rotation; arrivals never reached in
+1. Suppression review — keep to the engines' built-in functionality; flame-length gate removed and median SDI
+   fill kept (2026-11-24). **Done 2026-11-30**; record in `pyre_decisions.md`.
+2. Items that change a reported number *(decision each)*: ~~HRRR wind rotation~~ (fixed 2026-11-30; wind
+   cubes and the 00c pyrome wind tables need rebuilding); arrivals never reached in
    `paired_deltas`; sign of differences (FSPro is baseline − treated, pyretechnics treated − baseline);
    ignition footprint in pyretechnics `BurnProb`; firebrand slope correction; rounding before differencing.
 3. Minor fixes found in the audit.
@@ -79,7 +88,8 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
    reference case. The 2026.10.20 release corrects under-predicted spread and intensity and changes the license.
 5. Clean-up: an engine-neutral core, one raster writer, one mask rasterizer, one ensemble aggregator, notebook
    glue moved into the package.
-6. Year-round weather record: full-calendar GridMET ERC and RTMA months 11–03 *(exports by Max)*, a
+6. Year-round weather record: full-calendar GridMET ERC and RTMA months 11–03 *(exports by Max; notebooks 00a/00b
+   set up for them 2026-11-30)*, a
    calendar-day episode path, QC of winter fuel moisture.
 7. ELMFIRE spike in Docker: suppression, building spread, Monte Carlo burn probability, pairing noise.
 8. Burn probability *(decision)*: conditional only, anchored to FSim, scaled by fire occurrence, or calibrated annual.

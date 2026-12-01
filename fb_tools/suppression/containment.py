@@ -1,38 +1,33 @@
 """
 Containment rules for stepped ``pyretechnics`` runs.
 
-A rule is fed once per step with what burned during the step, the engine's frontier
-(``{"burned_cells": (ys, xs), "unburned_cells": (ys, xs)}``, cell pairs along the
-perimeter) and a suppression-difficulty surface, and answers with the frontier cells
-it held (fuel model 91, non-burnable) plus a log row. Two rules:
+A rule has ``step(...)``, ``manifest_fields()`` and ``log``. Once per step it is given
+what burned during the step, the engine's frontier (``{"burned_cells": (ys, xs),
+"unburned_cells": (ys, xs)}``, cell pairs along the perimeter) and a
+suppression-difficulty surface, and returns the frontier cells to hold. The runner
+sets those to fuel model 91 (non-burnable).
 
-- ``"pyre_firelines"`` (:class:`PyreFirelines`) — **the engine's own rule**,
-  ``pyretechnics.suppression.build_firelines`` with its shipped SDI priority: the
-  frontier is ordered into contiguous perimeters, each burned/unburned cell pair is
-  scored by priority (``max SDI − SDI`` of the unburned cell) and by construction time
-  (side length / rate), and the one contiguous segment with the highest total score
-  that fits ``max_construction_time`` is built. Nothing about the decision is ours;
-  we supply the SDI surface, a constant construction rate and, optionally, ELMFIRE's
-  direct-attack feasibility gate expressed through the rate function.
-- ``"elmfire0"`` (:class:`SectorContainment`) — rule S1, a re-implementation of
-  ELMFIRE's containment model 0, written here (not shipped by either engine).
+- ``"pyre_firelines"`` (:class:`PyreFirelines`, the default) — the engine's own
+  ``pyretechnics.suppression``: the frontier is ordered into contiguous perimeters,
+  each cell pair is scored by priority (``max SDI + 1 − SDI`` of the unburned cell, or
+  the shipped flame-length priority) and by construction time (side length / rate),
+  and the one contiguous segment with the highest total score that fits the step is
+  held. Supplied here, not by the engine: the constant construction rate, the step
+  length, the SDI surface with its scale (``sdi_scale``) and the fill of unknown SDI.
+- ``"elmfire0"`` (:class:`SectorContainment`, rule S1) — **experimental, not
+  extended.** A re-implementation of ELMFIRE's containment model 0
+  (``elmfire_suppression.f90``, main, 2026-09-13), shipped by neither engine. A target
+  containment fraction grows at
 
-Rule **S1** (:class:`SectorContainment`) is ELMFIRE's containment model 0, read from
-``elmfire_suppression.f90`` (main, 2026-09-13): a target containment fraction that
-grows at
+      dC/dt = 0.01 · diurnal · MAX_CONTAINMENT_PER_DAY · (1 − (dA/dt) / AREA_NO_CONTAINMENT_CHANGE) · exp(−B_SDI · SDĪ)
 
-    dC/dt = 0.01 · diurnal · MAX_CONTAINMENT_PER_DAY · (1 − (dA/dt) / AREA_NO_CONTAINMENT_CHANGE) · exp(−B_SDI · SDĪ)
+  per day (dA/dt in acres/day, SDĪ the mean SDI of the acres burned in the step); the
+  perimeter is split into ``n_sectors`` around the ignition and the slowest sectors are
+  held first until the held share reaches the target. Parameters are ELMFIRE's
+  defaults, uncalibrated. ``diurnal`` is indexed by hours since ignition, not clock hour.
 
-per day, where dA/dt is the growth rate in acres/day and SDĪ the mean SDI of the
-acres burned in the step (clipped to ``sdi_max``); the perimeter is split into
-``n_sectors`` around the ignition and the slowest sectors are held first until the
-held share of the perimeter reaches the target. A held sector stays held: fire in it
-can only advance by spotting over the line. Every parameter is ELMFIRE's default and
-none is calibrated for Colorado — treat them as reported sweep axes, like the crown
-gate, never as truth.
-
-The rule is blind to the arm. Treatments enter only through the physics: slower
-growth (dA/dt), lower SDI on the burned acres, and by *being* the slow sectors.
+Both rules are blind to the arm: a treatment acts only through the fire it produces.
+Decisions and history: ``docs/pyre_decisions.md``.
 """
 
 import numpy as np
@@ -53,11 +48,10 @@ ELMFIRE_MODEL0 = {
 
 RULES = ("elmfire0", "pyre_firelines")
 
-#: Defaults of the package rule. Rate = ELMFIRE's fireline capacity; gate off = pure ``build_firelines``.
+#: Defaults of the package rule. Rate = ELMFIRE's fireline capacity.
 PYRE_FIRELINES = {
     "construction_rate_m_h": 2000.0,   # ELMFIRE MAX_FIRELINE_CONSTRUCTION_RATE-style capacity, all crews together
     "priority": "sdi",                 # "sdi" (package make_sdi_suppression_priority_fn) | "flame_length" (package fn on the burned cells)
-    "max_flame_length_m": None,        # ELMFIRE's direct-attack limit (8 ft = 2.44 m): pairs whose burned cell exceeds it get a ~0 rate
     "sdi_scale": 100.0,                # fb_tools SDI rasters are raw SDI x 100
     "start_h": 0.0,                    # hours after ignition before any line is built
 }
@@ -72,7 +66,7 @@ def sector_index(rows, cols, centroid_rc, n_sectors):
 
 class SectorContainment:
     """
-    Rule S1 for one realization. Call :meth:`step` once per engine step, in order.
+    Rule S1 for one realization (experimental). Call :meth:`step` once per engine step, in order.
 
     Parameters
     ----------
@@ -107,6 +101,11 @@ class SectorContainment:
         self.held_per_sector = np.zeros(int(p["n_sectors"]), dtype=np.int64)   # line already held: still perimeter
         self._held = set()
         self.log = []
+
+    def manifest_fields(self):
+        """What this rule adds to the run manifest."""
+        return {"containment_target": self.target, "frozen_sectors": int(self.frozen.sum()),
+                "sdi_fill": self.sdi_fill, "sdi_known_share": round(self.sdi_known_share, 4)}
 
     def step(self, hour, dt_h, new_burned, frontier, fuel=None, flame_length=None):
         """
@@ -180,11 +179,8 @@ class PyreFirelines:
     The engine's rule: ``pyretechnics.suppression.build_firelines`` once per step.
 
     Per step the crews get ``dt_h`` hours at ``construction_rate_m_h`` and build the
-    single highest-priority contiguous segment that fits. Held cells are the unburned
-    frontier cells the package set to fuel 91 (read back by diff). With
-    ``max_flame_length_m`` set, pairs whose burned cell burned above it are made
-    effectively unbuildable (rate 1e-6 m/h) — ELMFIRE's direct-attack limit, expressed
-    through the package's own rate function.
+    single highest-priority contiguous segment that fits. The unburned frontier cells of
+    that segment are returned; the runner sets them to fuel 91.
 
     Parameters
     ----------
@@ -212,24 +208,17 @@ class PyreFirelines:
         self.sdi_known_share = float(known.mean())
         self.res = float(res_m)
         self.rate_m_min = float(p["construction_rate_m_h"]) / 60.0
-        self.target = np.nan                          # no containment target in this rule
-        self.frozen = np.zeros(0, dtype=bool)
         self.log = []
         self._priority_sdi = ps.make_sdi_suppression_priority_fn(self.sdi)
+        self._rate = ps.make_constant_value_fn(self.rate_m_min)
         self._held = set()
 
-    def _rate_fn(self, flame_length):
-        gate, rate = self.p["max_flame_length_m"], self.rate_m_min
-        if gate is None or flame_length is None:
-            return self._ps.make_constant_value_fn(rate)
-
-        def gated_rate(frontier):
-            fl = flame_length[frontier["burned_cells"]]
-            return np.where(np.isfinite(fl) & (fl <= gate), rate, 1e-6 / 60.0)
-        return gated_rate
+    def manifest_fields(self):
+        """What this rule adds to the run manifest."""
+        return {"sdi_fill": self.sdi_fill, "sdi_known_share": round(self.sdi_known_share, 4)}
 
     def step(self, hour, dt_h, new_burned, frontier, fuel=None, flame_length=None):
-        """Build this step's segment in ``fuel`` (the live 2-D fuel-model array); return the cells held."""
+        """Select this step's segment; return its cells not already held in ``fuel`` (the live 2-D fuel-model array)."""
         if fuel is None:
             raise ValueError("pyre_firelines needs the live fuel-model array")
         ys, xs = (np.asarray(a, dtype=np.intp) for a in frontier["unburned_cells"])
@@ -245,12 +234,11 @@ class PyreFirelines:
             # build_firelines' own three steps, so an empty selection (nothing buildable within the
             # step) can be skipped instead of indexing the fuel matrix with an empty tuple.
             ordered = self._ps.order_frontier_cells(frontier)
-            scores = self._ps.score_frontier_cells(ordered, self.res, self.res, priority, self._rate_fn(flame_length))
+            scores = self._ps.score_frontier_cells(ordered, self.res, self.res, priority, self._rate)
             sel = self._ps.select_frontier_cells_for_suppression(ordered, scores, dt_h * 60.0)
             if len(sel["unburned_cells"]) and len(sel["unburned_cells"][0]):
                 sy, sx = (np.asarray(a, dtype=np.intp) for a in sel["unburned_cells"])
                 new = fuel[sy, sx] != 91
-                fuel[sy, sx] = 91.0
                 held = (sy[new], sx[new])
                 self._held.update(zip(held[0].tolist(), held[1].tolist()))
         self.log.append({"hour": round(float(hour), 3), "burned_ac_step": round(float(new_burned.sum()) * self.res ** 2 / ACRE_M2, 2),

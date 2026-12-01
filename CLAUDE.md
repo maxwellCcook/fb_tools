@@ -292,6 +292,8 @@ Band normalization (`adjust.py`, `plot.py`): strip region prefix + LF version/ye
 ## HRRR wind climatology — non-obvious constraints
 - Reliable archive starts **2016** (NOT 2014 — gaps pre-2016)
 - HRRR longitude grid is **0–360**; must normalize to −180/180 for WGS84 fire points
+- HRRR U/V are **grid-relative** (Lambert); `_read_uv10_grib` rotates them with `grid_to_earth_winds`
+  (~−5° on the Front Range). Wind cubes stamped `hrrr_10m_nearest` predate the fix and `load_wind_cube` refuses them
 - Fire hours UTC: `[19, 20, 21, 22]` = 13:00–16:00 MDT / 12:00–15:00 MST
 - Wind direction (met FROM): `wd_deg = (degrees(arctan2(-u, -v)) + 360) % 360`
 - KD-tree built once per HRRR file; vectorized query across all fire points

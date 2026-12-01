@@ -479,9 +479,7 @@ def run_realization(layers_dir, weather, ignition, out_dir, *, seed, duration_h,
     if rule is not None:
         manifest.update({
             "held_cells": int((held > 0).sum()), "held_ha": round(float((held > 0).sum()) * res * res / 1e4, 2),
-            "containment_target": None if np.isnan(rule.target) else rule.target, "frozen_sectors": int(rule.frozen.sum()),
-            "sdi_fill": rule.sdi_fill, "sdi_known_share": round(rule.sdi_known_share, 4),
-            "suppression_log": rule.log,
+            **rule.manifest_fields(), "suppression_log": rule.log,
         })
     man_fp.write_text(json.dumps(manifest, indent=2, default=str))
     return manifest

@@ -533,3 +533,42 @@ scoping, and burn-probability options"; this entry is the record.
   ignition point, start hour and episode are the next experiment. **Storage**: summaries and ensemble rasters are
   written once under input-named paths and read back; `prune_realizations` (§8) keeps arrival time and flame length
   per run and drops the rest (~60%). Smoke-tested at 2 seeds × 2 days; the 20 × 14 run is Max's.
+
+**2026-11-24 (suppression review 1c, Max)** — `PyreFirelines` re-read against `pyretechnics.suppression`: it calls
+the engine's `order_frontier_cells` → `score_frontier_cells` → `select_frontier_cells_for_suppression` unchanged.
+- **Flame-length gate removed** (`max_flame_length_m`, our addition; off by default, so default runs are
+  unchanged). Passing it now raises `TypeError`. Direct-attack limits are a question for the ELMFIRE spike.
+- Still ours in the rule: the constant construction rate (2,000 m/h; the engine has no default), the hourly
+  cadence, SDI ÷ 100, the median fill of unknown SDI (**kept**, Max: the engine takes
+  `np.max` of the SDI matrix, so one NaN turns suppression off silently; fill and known share are in the manifest).
+- SDI scale: priority is `max + 1 − SDI`, so the scale only shifts the choice between candidate segments of
+  different cell count.
+- Done: one fuel-91 write — the rule names the cells, the runner writes them (both rules alike).
+- Done: each rule reports its own manifest fields (`manifest_fields()`); a `pyre_firelines` manifest no longer
+  carries `containment_target` / `frozen_sectors` (they were `None` / 0). `suppression_summary` reads them with
+  `.get`, so its columns are unchanged.
+- Done: rule-agnostic stepped tests run on `pyre_firelines`; the JSON round trip covers both rules; the default
+  rule is asserted.
+- Done: module docstring leads with `pyre_firelines` and marks `elmfire0` experimental.
+- Noted, not fixed (`elmfire0` is frozen): `diurnal` is indexed by hours since ignition, not clock hour. It is
+  `None` by default, so no run so far is affected unless a `diurnal` table was passed.
+- **1c closed.** Whether ELMFIRE's native initial and extended attack do this job better is the spike's question.
+
+**2026-11-30 (HRRR wind rotation, Max)** — audit item 2, first of six.
+- **Confirmed**: cached HRRR files carry `uvRelativeToGrid = 1` (Lambert, LoV 262.5, tangent at 38.5). Direction
+  read unrotated was off by `sin(38.5°) × (lon + 97.5)`: −4.9° at −105.3 (Front Range), −7.2° at −109. Speed is
+  unaffected.
+- **Fixed at read**: `weather/hrrr.py::grid_to_earth_winds`, applied in `_read_uv10_grib` when the flag is set, so
+  both HRRR paths (wind cubes, pyrome wind cells) get earth-relative U/V. The GRIB cache is still valid.
+- **Stale products**: wind cubes are now stamped `hrrr_10m_nearest_earth`; `load_wind_cube` refuses a cube with the
+  old stamp (26 under `~/fb_scratch`). The pyrome wind tables (`data/weather/pyrome_wind`, 00c) carry no stamp and
+  need a rebuild; `dominant_wind_direction` and the FSPro `WindCellValues` come from them. Runs made on old cubes
+  are not re-run automatically — their request hash changes with the weather, so they simply re-run when asked.
+- **RTMA U/V (GEE)**: probably grid-relative too (NDFD Lambert, LoV 265, tangent at 25 → about −4.4° on the Front
+  Range). Not verified — check `WDIR` against the direction from `UGRD`/`VGRD` in 00b. It is the pyrome-mean
+  fallback only; a per-pyrome angle at load would correct it without a re-export. Exports stay U/V.
+- **Year-round record, exports prepared** (audit item 6): 00b `MONTHS` covers the calendar and `plan_months`
+  submits the months not on disk (Nov–Mar, 75 tasks each for T/RH and wind); 00a has `EXPORT_MONTHS = 'winter'`
+  writing `GRIDMET_ERC_<REGION>_pyromes_NovMar`. Nov–Mar downloads go to `RTMA_MONTHLY_NOVMAR/` and
+  `RTMA_WIND_MONTHLY_NOVMAR/` so the fire-season loaders are untouched until the calendar-day path exists.
+  Fixed on the way: the wind export looked for its files in `RTMA_MONTHLY/`, so it could never see them on disk.

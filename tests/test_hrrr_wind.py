@@ -185,3 +185,43 @@ def test_get_retry_rides_out_a_dropped_connection(monkeypatch):
         status_code = 404
     monkeypatch.setattr(requests, "get", lambda url, **kw: Missing())      # a missing hour is not retried
     assert hrrr._get_retry("https://x", wait_s=0.0).status_code == 404
+
+
+def test_grid_to_earth_winds_turns_by_the_convergence_angle():
+    lon = np.array([-97.5, -105.3, 254.7, -109.0, -80.0])               # HRRR: LoV 262.5 (= -97.5), tangent at 38.5
+    ang = np.sin(np.radians(38.5)) * (((lon + 97.5) + 180) % 360 - 180)
+    ug, vg = np.full(5, 3.0), np.full(5, -4.0)
+    ue, ve = hrrr.grid_to_earth_winds(ug, vg, lon, 262.5, 38.5, 38.5)
+    assert np.hypot(ue, ve) == pytest.approx(5.0)                       # speed unchanged
+    turn = (hrrr.uv_to_speed_dir(ue, ve)[1] - hrrr.uv_to_speed_dir(ug, vg)[1] + 180) % 360 - 180
+    assert turn == pytest.approx(ang, abs=1e-9)
+    assert ang[1] == pytest.approx(-4.86, abs=0.01) and ang[1] == pytest.approx(ang[2])   # Front Range; 0-360 lon agrees
+    # west of the central meridian true north leans east of grid north: a grid-north wind gains a westward part
+    ue, ve = hrrr.grid_to_earth_winds(0.0, 1.0, -105.3, 262.5, 38.5)
+    assert ue < 0 < ve
+    # a secant cone lies between its two parallels
+    u2, _ = hrrr.grid_to_earth_winds(0.0, 1.0, -105.3, 262.5, 33.0, 45.0)
+    assert hrrr.grid_to_earth_winds(0.0, 1.0, -105.3, 262.5, 45.0)[0] < u2 < hrrr.grid_to_earth_winds(0.0, 1.0, -105.3, 262.5, 33.0)[0]
+
+
+def test_read_uv10_grib_returns_earth_relative(tmp_path):
+    files = sorted(hrrr.default_hrrr_cache().glob("hrrr.*.uv10.grib2"))
+    if not files:
+        pytest.skip("no cached HRRR file")
+    import xarray as xr
+    got = hrrr._read_uv10_grib(files[0])
+    ds = xr.open_dataset(files[0], engine="cfgrib", backend_kwargs={"indexpath": ""})
+    ug, vg = hrrr._extract_uv(ds); ds.close()
+    assert np.hypot(got["u"], got["v"]) == pytest.approx(np.hypot(ug, vg), abs=1e-4)
+    j, i = np.unravel_index(np.argmin((got["lat"] - 40.0) ** 2 + (got["lon"] - 254.7) ** 2), ug.shape)
+    turn = (hrrr.uv_to_speed_dir(got["u"][j, i], got["v"][j, i])[1] - hrrr.uv_to_speed_dir(ug[j, i], vg[j, i])[1] + 180) % 360 - 180
+    assert turn == pytest.approx(-4.86, abs=0.1)
+
+
+def test_load_wind_cube_refuses_a_cube_built_before_the_rotation_fix(tmp_path):
+    from fb_tools.spread import episodes as ep
+    cube = {"wind_speed_10m": np.ones((2, 1, 1), "float32"), "upwind_direction": np.ones((2, 1, 1), "float32"),
+            "block": (1, 1), "block_m": (30.0, 30.0), "source": "hrrr_10m_nearest", "n_hrrr_cells": 1}
+    with pytest.raises(ValueError, match="unrotated"):
+        ep.load_wind_cube(ep.write_wind_cube(tmp_path / "old.npz", cube))
+    assert ep.load_wind_cube(ep.write_wind_cube(tmp_path / "new.npz", {**cube, "source": ep.WIND_CUBE_SOURCE}))["source"] == ep.WIND_CUBE_SOURCE

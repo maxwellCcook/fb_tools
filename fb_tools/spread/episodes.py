@@ -512,8 +512,13 @@ def episode_wind_cube(hrrr, transform, crs, shape, *, block=None, target_block=1
         "wind_speed_10m": ws.astype("float32"),
         "upwind_direction": wd.astype("float32"),
         "block": (ky, kx), "block_m": (ky * res, kx * res),
-        "source": "hrrr_10m_nearest", "n_hrrr_cells": int(len(np.unique(idx))),
+        "source": WIND_CUBE_SOURCE, "n_hrrr_cells": int(len(np.unique(idx))),
     }
+
+
+#: Stamp of a cube built from earth-relative HRRR winds. Cubes stamped ``hrrr_10m_nearest`` predate the
+#: 2026-11-30 rotation fix (directions ~5 degrees off in Colorado) and are refused by :func:`load_wind_cube`.
+WIND_CUBE_SOURCE = "hrrr_10m_nearest_earth"
 
 
 def write_wind_cube(path, cube):
@@ -529,6 +534,9 @@ def write_wind_cube(path, cube):
 def load_wind_cube(path):
     """Inverse of :func:`write_wind_cube`."""
     with np.load(path) as z:
+        if str(z["source"]) == "hrrr_10m_nearest":
+            raise ValueError(f"{path} was built from unrotated (grid-relative) HRRR winds; delete it and rebuild "
+                             "(the HRRR GRIB cache is still valid)")
         return {"wind_speed_10m": z["wind_speed_10m"], "upwind_direction": z["upwind_direction"],
                 "block": tuple(int(b) for b in z["block"]), "block_m": tuple(float(b) for b in z["block_m"]),
                 "source": str(z["source"]), "n_hrrr_cells": int(z["n_hrrr_cells"])}

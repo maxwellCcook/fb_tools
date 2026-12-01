@@ -101,6 +101,40 @@ def uv_to_speed_dir(u, v, speed_units: str = "m/s"):
     return speed, direction
 
 
+def grid_to_earth_winds(u, v, lon, lov_deg: float, latin1_deg: float, latin2_deg: "float | None" = None):
+    """
+    Rotate grid-relative U/V on a Lambert conformal grid to earth-relative (east, north).
+
+    Parameters
+    ----------
+    u, v : array-like
+        Components along the grid's x and y axes.
+    lon : array-like
+        Longitude of each value, degrees (0-360 or -180-180).
+    lov_deg : float
+        The projection's central meridian (GRIB ``LoV``).
+    latin1_deg, latin2_deg : float
+        Standard parallels (GRIB ``Latin1`` / ``Latin2``); one value for a tangent cone.
+
+    Returns
+    -------
+    u_east, v_north : numpy.ndarray
+        Speed is unchanged; direction turns by ``cone * (lon - lov)`` degrees
+        (about -5 on the Colorado Front Range for HRRR).
+    """
+    u, v = np.asarray(u, dtype="float64"), np.asarray(v, dtype="float64")
+    p1 = np.radians(latin1_deg)
+    p2 = p1 if latin2_deg is None else np.radians(latin2_deg)
+    if np.isclose(p1, p2):
+        cone = np.sin(p1)
+    else:
+        cone = (np.log(np.cos(p1) / np.cos(p2))
+                / np.log(np.tan(np.pi / 4 + p2 / 2) / np.tan(np.pi / 4 + p1 / 2)))
+    dlon = (np.asarray(lon, dtype="float64") - lov_deg + 180.0) % 360.0 - 180.0
+    ang = np.radians(cone * dlon)
+    return np.cos(ang) * u + np.sin(ang) * v, -np.sin(ang) * u + np.cos(ang) * v
+
+
 def longest_true_run(flags) -> int:
     """Length of the longest consecutive run of ``True`` in a 1-D boolean sequence."""
     f = np.asarray(flags, dtype=bool)
@@ -1055,7 +1089,8 @@ def hrrr_uv10(dt, cache_dir=None, *, timeout: int = 60) -> dict:
     Returns
     -------
     dict
-        ``u, v`` (m/s, float32), ``lat, lon`` (degrees; ``lon`` as stored, 0–360).
+        ``u, v`` (m/s, float32, earth-relative: toward east and north), ``lat, lon``
+        (degrees; ``lon`` as stored, 0–360).
 
     Raises
     ------
@@ -1088,9 +1123,15 @@ def _read_uv10_grib(fp) -> dict:
     ds = xr.open_dataset(fp, engine="cfgrib", backend_kwargs={"indexpath": ""})
     try:
         u, v = _extract_uv(ds)
+        lon = np.asarray(ds["longitude"].values, dtype="float64")
+        g = next(iter(ds.data_vars.values())).attrs
+        if g.get("GRIB_uvRelativeToGrid") == 1:           # HRRR stores grid-relative components
+            if g.get("GRIB_gridType") != "lambert":
+                raise ValueError(f"grid-relative winds on an unsupported grid: {g.get('GRIB_gridType')}")
+            u, v = grid_to_earth_winds(u, v, lon, g["GRIB_LoVInDegrees"], g["GRIB_Latin1InDegrees"],
+                                       g["GRIB_Latin2InDegrees"])
         return {"u": np.asarray(u, dtype="float32"), "v": np.asarray(v, dtype="float32"),
-                "lat": np.asarray(ds["latitude"].values, dtype="float64"),
-                "lon": np.asarray(ds["longitude"].values, dtype="float64")}
+                "lat": np.asarray(ds["latitude"].values, dtype="float64"), "lon": lon}
     finally:
         ds.close()
 

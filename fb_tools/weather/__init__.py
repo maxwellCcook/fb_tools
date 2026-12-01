@@ -5,6 +5,7 @@
 #   gridmet.py  — GEE GridMET CSV processing; ERC arrays, classes, stats; FlamMap WEATHER_DATA
 #   rtma.py     — NWS RTMA hourly NFDRS78/FireFamilyPlus FM (FlamMap percentile scenarios)
 #   nfdrs.py        — NFDRS fuel moisture equations (EMC, 1-hr/10-hr/live FM)
+#   nfdrs78.py      — faithful NFDRS78 / FireFamilyPlus 5 daily FM, live FM, ERC, wind table
 #   fm_scenario.py  — NFDRS78 exponential lag → FM1/FM10/FM100 time series
 #   raws.py         — RAWS station data access (planned)
 
@@ -47,6 +48,23 @@ from .nfdrs import (
     calc_woody_fm_gsi,
     calc_live_fm_from_dead,
     kelvin_to_fahrenheit,
+)
+from .nfdrs78 import (
+    fuel_level_tr,
+    dead_fm_1_10,
+    daylight_hours,
+    nfdrs78_100_1000,
+    peak_hour_obs,
+    daily_extremes,
+    sow_from_solar,
+    daily_observations,
+    wind_table_ffp,
+    FuelModel78,
+    FUEL_MODELS,
+    herb_transfer,
+    erc,
+    live_fuel_moisture,
+    nfdrs78_daily,
 )
 from .fm_scenario import (
     build_fm_timeseries,
@@ -98,6 +116,22 @@ __all__ = [
     "calc_woody_fm_gsi",
     "calc_live_fm_from_dead",
     "kelvin_to_fahrenheit",
+    # nfdrs78
+    "fuel_level_tr",
+    "dead_fm_1_10",
+    "daylight_hours",
+    "nfdrs78_100_1000",
+    "peak_hour_obs",
+    "daily_extremes",
+    "sow_from_solar",
+    "daily_observations",
+    "wind_table_ffp",
+    "FuelModel78",
+    "FUEL_MODELS",
+    "herb_transfer",
+    "erc",
+    "live_fuel_moisture",
+    "nfdrs78_daily",
     # fm_scenario
     "build_fm_timeseries",
     "extract_scenario_fm",

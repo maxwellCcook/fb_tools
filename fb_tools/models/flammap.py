@@ -18,7 +18,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from .base import run_cli
+from .base import gridded_winds_block, run_cli
 from ..fuelscape.lcp import stack_rasters
 
 
@@ -55,6 +55,9 @@ def run_flammap_scenarios(
         - ``WIND_DIRECTION`` — wind azimuth (degrees); ``-1`` = uphill, ``-2`` = downhill
         - ``GRIDDED_WINDS_GENERATE`` — ``"Yes"`` to enable WindNinja
         - ``GRIDDED_WINDS_RESOLUTION`` — WindNinja resolution (m), required when above is ``"Yes"``
+        - ``GRIDDED_WINDS_DIURNAL`` — ``"Yes"`` to add WindNinja's diurnal slope winds
+          (needs ``GRIDDED_WINDS_DIURNAL_DATETIME``, ``_UTC_OFFSET``, ``_AIRTEMP``,
+          ``_CLOUDCOVER``, ``_LONGITUDE``; see :func:`~fb_tools.models.base.gridded_winds_block`)
         - ``Outputs`` — comma-separated output names, e.g.
           ``"FLAMELENGTH, CROWNSTATE, SPREADRATE"``
         - ``LCPType`` — label for this fuelscape (used as *tag* if not provided)
@@ -105,9 +108,7 @@ def run_flammap_scenarios(
         f.write(f"WIND_SPEED: {fm_params['WIND_SPEED']}\n")
         f.write(f"WIND_DIRECTION: {fm_params['WIND_DIRECTION']}\n")
 
-        if fm_params.get("GRIDDED_WINDS_GENERATE") == "Yes":
-            f.write("GRIDDED_WINDS_GENERATE: Yes\n")
-            f.write(f"GRIDDED_WINDS_RESOLUTION: {fm_params['GRIDDED_WINDS_RESOLUTION']}\n")
+        f.write(gridded_winds_block(fm_params))
 
         outputs = [o.strip() for o in str(fm_params["Outputs"]).split(",") if o.strip()]
         for output_type in outputs:
@@ -258,9 +259,7 @@ def run_flammap_conditioning(
         f.write(f"WIND_SPEED: {fm_params['WIND_SPEED']}\n")
         f.write(f"WIND_DIRECTION: {fm_params['WIND_DIRECTION']}\n")
 
-        if fm_params.get("GRIDDED_WINDS_GENERATE") == "Yes":
-            f.write("GRIDDED_WINDS_GENERATE: Yes\n")
-            f.write(f"GRIDDED_WINDS_RESOLUTION: {fm_params['GRIDDED_WINDS_RESOLUTION']}\n")
+        f.write(gridded_winds_block(fm_params))
 
         outputs = [o.strip() for o in str(fm_params["Outputs"]).split(",") if o.strip()]
         for output_type in outputs:

@@ -272,6 +272,31 @@ def test_dates_from_fod_groups_by_day():
     assert len(pool) == 2 and pool.fire_name.tolist() == ["RIO", "MASON"] and pool.n_fires.tolist() == [1, 2]
 
 
+def test_dates_from_fod_uses_year_and_day_of_year_not_the_text_date():
+    # FPA_FOD_20260615 values: the text field is a day early for both; the day-of-year is right
+    import warnings
+    import geopandas as gpd
+    f = gpd.GeoDataFrame({"DISCOVERY_DATE": ["08/12/2020", "10/13/2020", "12/30/2021"],
+                          "FIRE_YEAR": [2020, 2020, 2021], "DISCOVERY_DOY": [226, 288, 364],
+                          "FIRE_SIZE_CLASS": ["G", "G", "G"], "FIRE_SIZE": [208913.0, 193812.0, 6026.0],
+                          "FIRE_NAME": ["CAMERON PEAK", "EAST TROUBLESOME", "MARSHALL"]},
+                         geometry=gpd.points_from_xy([0, 0, 0], [0, 0, 0]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                      # no fallback warning on this path
+        pool = ep.dates_from_fod(f)
+    assert pool.date.tolist() == [pd.Timestamp("2020-08-13"), pd.Timestamp("2020-10-14"), pd.Timestamp("2021-12-30")]
+    assert ep.fod_discovery_dates(f).index.equals(f.index)
+
+
+def test_dates_from_fod_warns_when_it_must_use_the_text_date():
+    import geopandas as gpd
+    f = gpd.GeoDataFrame({"DISCOVERY_DATE": ["08/12/2020"], "FIRE_SIZE_CLASS": ["G"], "FIRE_SIZE": [208913.0],
+                          "FIRE_NAME": ["CAMERON PEAK"]}, geometry=gpd.points_from_xy([0], [0]))
+    with pytest.warns(UserWarning, match="one day early"):
+        pool = ep.dates_from_fod(f)
+    assert pool.date.iloc[0] == pd.Timestamp("2020-08-12")
+
+
 def test_dates_from_fast_fires_windows_and_area():
     tab = pd.DataFrame({"fired_id": [1, 2, 3], "mx_grw_dte": ["2020-09-08", "2018-06-28", "2016-07-10"],
                         "mx_grw_ha": [15283.7, 13265.9, 1000.0], "tot_ar_ha": [48040.6, 41622.3, 6783.2],

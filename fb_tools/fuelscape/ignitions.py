@@ -656,7 +656,7 @@ FOD_CAUSES = {"Human": "human", "Natural": "natural"}
 from ..utils.geo import LANDFIRE_GRID_ORIGIN, snapped_grid  # noqa: E402  (shared grid snapping)
 
 _FOD_COLUMNS = [
-    "FOD_ID", "FIRE_NAME", "FIRE_YEAR", "DISCOVERY_DATE", "FIRE_SIZE", "FIRE_SIZE_CLASS",
+    "FOD_ID", "FIRE_NAME", "FIRE_YEAR", "DISCOVERY_DATE", "DISCOVERY_DOY", "FIRE_SIZE", "FIRE_SIZE_CLASS",
     "NWCG_CAUSE_CLASSIFICATION", "NWCG_GENERAL_CAUSE", "SOURCE_SYSTEM_TYPE", "NWCG_REPORTING_AGENCY", "STATE",
 ]
 

@@ -572,3 +572,24 @@ the engine's `order_frontier_cells` → `score_frontier_cells` → `select_front
   writing `GRIDMET_ERC_<REGION>_pyromes_NovMar`. Nov–Mar downloads go to `RTMA_MONTHLY_NOVMAR/` and
   `RTMA_WIND_MONTHLY_NOVMAR/` so the fire-season loaders are untouched until the calendar-day path exists.
   Fixed on the way: the wind export looked for its files in `RTMA_MONTHLY/`, so it could never see them on disk.
+
+## 2026-11-30 (arrivals never reached, Max)
+
+- **Decided: an outcome column, no censoring.** `paired_deltas` leaves `d_<x>_arrival_h` NaN unless both arms
+  arrived and adds `d_<x>_reached` = `both` / `prevented` / `induced` / `neither` for every `<x>_arrival_h`
+  column. Report the prevented rate, then the delay among `both` — the breakout-rate form. Filling the unreached
+  arm with `duration_h` was not taken: the number would depend on run length. Test:
+  `test_paired_deltas_reached_outcome`.
+
+## 2026-11-30 (sign of differences, Max)
+
+- **Decided: treated − baseline everywhere.** Negative = the treatment lowered the quantity; a positive arrival
+  delta is still a delay. Flipped: `bp.delta_burn_probability`, `aggregate_ignition_bp` (`delta_mean`, both
+  paths), `summarize_bp_treatments` (`dBP_*`; `pct_improved` now counts Δ < 0; `dBP_p05` added as the
+  strong-reduction tail), `downwind_treatment_effect` (`area_improved_ha` counts Δ < 0), and
+  `sdi.calculate_delta_sdi`. `paired_deltas` and `transmission.py` already had this sign.
+- **Old products.** Written deltas carry the tag `DELTA_SIGN = "treated_minus_baseline"`. A delta *file* without
+  it (anything written before today) is refused by `summarize_bp_treatments` and `downwind_treatment_effect`; a
+  DataArray is taken as given. Delta SDI rasters are tagged but nothing reads the tag — `tealom` consumes them
+  and must be checked for a sign assumption before its next run. No raster on disk was rebuilt.
+

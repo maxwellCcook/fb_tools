@@ -44,7 +44,7 @@ LEFT, TOP = -800_000.0, 1_960_000.0
 CRS = "EPSG:5070"
 
 
-def _write_bp(path, arr, res=RES, left=LEFT, top=TOP, crs=CRS, nodata=np.nan):
+def _write_bp(path, arr, res=RES, left=LEFT, top=TOP, crs=CRS, nodata=np.nan, tags=None):
     """Write a float32 single-band raster and return its path."""
     arr = np.asarray(arr, dtype="float32")
     profile = dict(
@@ -55,6 +55,7 @@ def _write_bp(path, arr, res=RES, left=LEFT, top=TOP, crs=CRS, nodata=np.nan):
     )
     with rasterio.open(path, "w", **profile) as dst:
         dst.write(arr, 1)
+        dst.update_tags(**(tags or {}))
     return path
 
 
@@ -96,13 +97,13 @@ def ignition_gdf():
 
 # ── delta_burn_probability ───────────────────────────────────────────────────
 
-def test_delta_is_baseline_minus_treated(bp_pair):
+def test_delta_is_treated_minus_baseline(bp_pair):
     bl, tr = bp_pair
     d = delta_burn_probability(bl, tr, verbose=False)
 
     assert d.shape == (N, N)
-    # Treated block was lowered by 0.2, so the delta is +0.2 there.
-    assert np.allclose(d.values[40:60, 20:40], 0.2, atol=1e-6)
+    # Treated block was lowered by 0.2, so the delta is -0.2 there.
+    assert np.allclose(d.values[40:60, 20:40], -0.2, atol=1e-6)
     # Everywhere else the arms are identical.
     untouched = d.values.copy()
     untouched[40:60, 20:40] = 0.0
@@ -137,7 +138,9 @@ def test_int16_write_roundtrips_nodata_not_minus_327(bp_pair, tmp_path, ignition
         "the -327.68 descaling artefact is back"
 
     # Unmasked values still round-trip at 1/scale precision.
-    assert np.isclose(descaled[45, 25], 0.2, atol=0.01)
+    assert np.isclose(descaled[45, 25], -0.2, atol=0.01)
+    with rasterio.open(out) as src:
+        assert src.tags().get("DELTA_SIGN") == "treated_minus_baseline"
     assert np.isclose(descaled[5, 5], 0.0, atol=0.01)
 
 
@@ -189,7 +192,7 @@ def test_ignition_footprint_is_masked(bp_pair, ignition_gdf):
 
 @pytest.fixture
 def three_ignitions(tmp_path):
-    """Three baseline/treated pairs with per-ignition deltas of 0.1/0.2/0.3."""
+    """Three baseline/treated pairs with per-ignition deltas of -0.1/-0.2/-0.3."""
     pairs = []
     for i, step in enumerate((0.1, 0.2, 0.3)):
         bl = np.full((N, N), 0.6, dtype="float32")
@@ -204,8 +207,8 @@ def three_ignitions(tmp_path):
 def test_equal_weights_give_the_plain_mean(three_ignitions):
     bls, trs = three_ignitions
     res = aggregate_ignition_bp(bls, trs, verbose=False)
-    # (0.1 + 0.2 + 0.3) / 3
-    assert np.isclose(float(res["delta_mean"].values[10, 10]), 0.2, atol=1e-5)
+    # -(0.1 + 0.2 + 0.3) / 3
+    assert np.isclose(float(res["delta_mean"].values[10, 10]), -0.2, atol=1e-5)
     assert np.allclose(res["weights"], 1 / 3)
 
 
@@ -213,7 +216,7 @@ def test_weights_shift_the_ensemble_mean(three_ignitions):
     """Design weights must actually reach the estimator."""
     bls, trs = three_ignitions
     res = aggregate_ignition_bp(bls, trs, weights=[0.7, 0.2, 0.1], verbose=False)
-    expected = 0.7 * 0.1 + 0.2 * 0.2 + 0.1 * 0.3
+    expected = -(0.7 * 0.1 + 0.2 * 0.2 + 0.1 * 0.3)
     assert np.isclose(float(res["delta_mean"].values[10, 10]), expected, atol=1e-5)
 
 
@@ -236,7 +239,7 @@ def test_weights_keyed_by_ignition_id(three_ignitions):
         ignition_ids=["a", "b", "c"],
         verbose=False,
     )
-    expected = 0.7 * 0.1 + 0.2 * 0.2 + 0.1 * 0.3
+    expected = -(0.7 * 0.1 + 0.2 * 0.2 + 0.1 * 0.3)
     assert np.isclose(float(res["delta_mean"].values[10, 10]), expected, atol=1e-5)
 
 
@@ -255,7 +258,7 @@ def test_weights_stay_paired_when_an_ignition_is_dropped(three_ignitions):
     res = aggregate_ignition_bp(bls, trs, weights=[0.7, 0.2, 0.1], verbose=False)
 
     assert np.allclose(res["weights"], [0.875, 0.125], atol=1e-6)
-    expected = 0.875 * 0.1 + 0.125 * 0.3
+    expected = -(0.875 * 0.1 + 0.125 * 0.3)
     assert np.isclose(float(res["delta_mean"].values[10, 10]), expected, atol=1e-5)
 
 
@@ -363,7 +366,7 @@ def test_summarize_runs_and_matches_hand_computation(bp_pair, zones):
     treated = df.set_index("TRT_ID").loc[1]
     control = df.set_index("TRT_ID").loc[2]
 
-    assert np.isclose(treated["dBP_mean"], 0.2, atol=0.02)
+    assert np.isclose(treated["dBP_mean"], -0.2, atol=0.02)
     assert np.isclose(control["dBP_mean"], 0.0, atol=1e-6)
     assert treated["pct_improved"] > 90.0
     assert control["pct_improved"] == 0.0
@@ -376,7 +379,7 @@ def test_summarize_accepts_a_wgs84_zones_frame(bp_pair, zones):
         zones.to_crs("EPSG:4326"), baseline_bp=bl, treatment_bp=tr,
         id_col="TRT_ID", verbose=False,
     )
-    assert np.isclose(df.set_index("TRT_ID").loc[1, "dBP_mean"], 0.2, atol=0.02)
+    assert np.isclose(df.set_index("TRT_ID").loc[1, "dBP_mean"], -0.2, atol=0.02)
 
 
 def test_summarize_pairs_cellwise_across_arm_nodata(tmp_path, zones):
@@ -402,10 +405,10 @@ def test_summarize_pairs_cellwise_across_arm_nodata(tmp_path, zones):
     )
     row = df.set_index("TRT_ID").loc[1]
 
-    # Every surviving cell pairs 0.6 against 0.4 — the delta is exactly 0.2.
-    assert np.isclose(row["dBP_mean"], 0.2, atol=1e-6)
-    assert np.isclose(row["dBP_min"], 0.2, atol=1e-6)
-    assert np.isclose(row["dBP_max"], 0.2, atol=1e-6)
+    # Every surviving cell pairs 0.6 against 0.4 — the delta is exactly -0.2.
+    assert np.isclose(row["dBP_mean"], -0.2, atol=1e-6)
+    assert np.isclose(row["dBP_min"], -0.2, atol=1e-6)
+    assert np.isclose(row["dBP_max"], -0.2, atol=1e-6)
     # The 5x5 hole is excluded from the 20x20 zone.
     assert row["n_pixels"] == pytest.approx(400 - 25, abs=45)
 
@@ -447,10 +450,17 @@ def test_summarize_rejects_a_missing_id_col(bp_pair, zones):
 
 @pytest.fixture
 def east_signal_delta(tmp_path):
-    """A delta raster that is 0.5 on the eastern half and 0.0 on the western."""
+    """A delta raster that is -0.5 (BP lowered) on the eastern half and 0.0 on the western."""
     arr = np.zeros((N, N), dtype="float32")
-    arr[:, N // 2:] = 0.5
-    return _write_bp(tmp_path / "delta.tif", arr)
+    arr[:, N // 2:] = -0.5
+    return _write_bp(tmp_path / "delta.tif", arr, tags={"DELTA_SIGN": "treated_minus_baseline"})
+
+
+def test_untagged_delta_file_is_refused(tmp_path, zones):
+    """A delta written before the sign change (no DELTA_SIGN tag) cannot be summarized."""
+    old = _write_bp(tmp_path / "old_delta.tif", np.zeros((N, N), dtype="float32"))
+    with pytest.raises(ValueError, match="DELTA_SIGN"):
+        summarize_bp_treatments(zones, delta_bp=old, id_col="TRT_ID", verbose=False)
 
 
 @pytest.fixture
@@ -472,13 +482,13 @@ def test_downwind_sector_follows_the_wind(east_signal_delta, centre_polygon):
     )
 
     assert east["downwind_azimuth"] == 90.0
-    assert east["mean_delta_bp"] > 0.4
+    assert east["mean_delta_bp"] < -0.4
 
     # The sector apex sits on the signal boundary, so `all_touched=True` grabs a
     # few eastern pixels at the cone tip even when pointing west.  That is
     # correct geometry, not leakage — assert the separation, not an exact zero.
-    assert west["mean_delta_bp"] < 0.005
-    assert east["mean_delta_bp"] > 100 * west["mean_delta_bp"]
+    assert west["mean_delta_bp"] > -0.005
+    assert east["mean_delta_bp"] < 100 * west["mean_delta_bp"]
 
 
 def test_wgs84_polygon_is_reprojected(east_signal_delta, centre_polygon):
@@ -497,7 +507,7 @@ def test_wgs84_polygon_is_reprojected(east_signal_delta, centre_polygon):
     )
 
     assert result["n_pixels"] > 0, "WGS84 polygon still yields an empty sector"
-    assert result["mean_delta_bp"] > 0.4
+    assert result["mean_delta_bp"] < -0.4
 
 
 def test_geodataframe_carries_its_own_crs(east_signal_delta, centre_polygon):
@@ -506,7 +516,7 @@ def test_geodataframe_carries_its_own_crs(east_signal_delta, centre_polygon):
         gdf, east_signal_delta, wind_direction=270, buffer_km=2.0, verbose=False
     )
     assert result["n_pixels"] > 0
-    assert result["mean_delta_bp"] > 0.4
+    assert result["mean_delta_bp"] < -0.4
 
 
 @pytest.mark.parametrize("sentinel,kind", [(-1, "uphill"), (-2, "downhill")])

@@ -775,8 +775,9 @@ def calculate_delta_sdi(baseline_sdi, treatment_sdi, out_path=None,
     """
     Compute the difference between a baseline and a treatment SDI raster.
 
-    Delta SDI = Baseline SDI − Treatment SDI.  Positive values indicate
-    that the treatment reduced suppression difficulty.
+    Delta SDI = Treatment SDI − Baseline SDI.  Negative values indicate
+    that the treatment reduced suppression difficulty.  (Baseline − treatment
+    before 2026-11-30; the output carries the tag ``DELTA_SIGN``.)
 
     Parameters
     ----------
@@ -824,7 +825,7 @@ def calculate_delta_sdi(baseline_sdi, treatment_sdi, out_path=None,
     del treatment_sdi
 
     delta_arr = np.full(b_arr.shape, nodata, dtype=np.int16)
-    np.subtract(b_arr, t_arr, out=delta_arr, where=valid, casting="unsafe")
+    np.subtract(t_arr, b_arr, out=delta_arr, where=valid, casting="unsafe")
     delta_arr[~valid] = nodata
     del b_arr, t_arr, valid
 
@@ -833,6 +834,7 @@ def calculate_delta_sdi(baseline_sdi, treatment_sdi, out_path=None,
     da_out = da_out.rio.write_transform(baseline_sdi.rio.transform())
     da_out = da_out.rio.write_nodata(nodata)
     da_out.attrs["long_name"] = "Delta SDI"
+    da_out.attrs["DELTA_SIGN"] = "treated_minus_baseline"
     del baseline_sdi, delta_arr
     gc.collect()
 

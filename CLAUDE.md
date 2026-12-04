@@ -197,6 +197,8 @@ phase (measurements, defects, reasoning) are in `docs/DEVELOPMENT.md` under "Det
   pyrome 47), stratified bearing × distance, Horvitz–Thompson weights. Colorado ignitions are clustered
   (P2.2), so sampling is density-weighted. `ignition_density_surface` smooths on a coarsened grid. The public
   clustering function is `check_ignition_clustering`, never `test_*`.
+- **Sign**: every difference is **treated − baseline** (2026-11-30; negative = treatment lowered it). Written
+  deltas are tagged `DELTA_SIGN`; `summarize_bp_treatments` / `downwind_treatment_effect` refuse an untagged file.
 - **Phase 3a API**: `summarize_bp_treatments(zones_gdf, delta_bp=…)` or `(…, baseline_bp=…, treatment_bp=…)`;
   `delta_burn_probability` writes `DELTA_NODATA = -32768` and checks the grid (`strict_grid=True`);
   `aggregate_ignition_bp` uses the design weights — mask BP surfaces with `n_burned`, not `n_ignitions`;

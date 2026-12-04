@@ -80,8 +80,8 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
 1. Suppression review — keep to the engines' built-in functionality; flame-length gate removed and median SDI
    fill kept (2026-11-24). **Done 2026-11-30**; record in `pyre_decisions.md`.
 2. Items that change a reported number *(decision each)*: ~~HRRR wind rotation~~ (fixed 2026-11-30; wind
-   cubes and the 00c pyrome wind tables need rebuilding); arrivals never reached in
-   `paired_deltas`; sign of differences (FSPro is baseline − treated, pyretechnics treated − baseline);
+   cubes and the 00c pyrome wind tables need rebuilding); ~~arrivals never reached in `paired_deltas`~~ (`d_<x>_reached` outcome column,
+   2026-11-30); ~~sign of differences~~ (treated − baseline everywhere, 2026-11-30; untagged delta rasters are refused);
    ignition footprint in pyretechnics `BurnProb`; firebrand slope correction; rounding before differencing.
 3. Minor fixes found in the audit.
 4. pyretechnics upgrade test (2026.8.10 → 2026.11.20) in the existing `fb_pyre` environment, on a small

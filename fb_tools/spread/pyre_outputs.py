@@ -296,6 +296,11 @@ def paired_deltas(summary, *, baseline, treated, cols=None):
 
     Returns one row per realization with ``d_<col>`` for every numeric column
     (or ``cols``). Positive arrival delta = treatment delayed arrival.
+
+    An arrival delta is NaN unless both arms arrived, so each ``<x>_arrival_h``
+    column also gets ``d_<x>_reached``: ``"both"``, ``"prevented"`` (baseline
+    only), ``"induced"`` (treated only) or ``"neither"``. Report the prevented
+    rate first, then the delay among ``"both"``.
     """
     key = ["condition_id", "ignition_id", "episode_id"]
     b = summary[summary.arm == baseline].set_index(key)
@@ -305,6 +310,10 @@ def paired_deltas(summary, *, baseline, treated, cols=None):
     cols = cols or [c for c in b.columns if c not in ("arm", "seed")
                     and pd.api.types.is_numeric_dtype(b[c])]
     d = (t[cols] - b[cols]).add_prefix("d_")
+    for c in [c for c in cols if c.endswith("_arrival_h")]:
+        in_b, in_t = b[c].notna().to_numpy(), t[c].notna().to_numpy()
+        d[f"d_{c[:-len('_arrival_h')]}_reached"] = np.select(
+            [in_b & in_t, in_b, in_t], ["both", "prevented", "induced"], "neither")
     d.insert(0, "seed", b["seed"])
     return d.reset_index()
 

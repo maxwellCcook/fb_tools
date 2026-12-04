@@ -210,6 +210,17 @@ def test_aggregate_and_paired_deltas(tmp_path):
     assert d.d_max_toa_h.iloc[0] == pytest.approx(24.0)
 
 
+def test_paired_deltas_reached_outcome():
+    """A zone only one arm reaches is counted, not dropped as a NaN delay."""
+    arr = {"a": [5.0, 5.0, np.nan, np.nan], "b": [7.0, np.nan, 3.0, np.nan]}
+    summ = pd.concat([pd.DataFrame({"arm": arm, "condition_id": "c", "ignition_id": list("wxyz"),
+                                    "episode_id": "e", "seed": 1, "z1_arrival_h": v})
+                      for arm, v in arr.items()], ignore_index=True)
+    d = po.paired_deltas(summ, baseline="a", treated="b").set_index("ignition_id")
+    assert d.d_z1_reached.to_dict() == {"w": "both", "x": "prevented", "y": "induced", "z": "neither"}
+    assert d.d_z1_arrival_h["w"] == pytest.approx(2.0) and d.d_z1_arrival_h.drop("w").isna().all()
+
+
 # ── load_rtma_hourly: yearly and per-month export spellings ─────────────────
 
 def test_load_rtma_hourly_accepts_yearly_and_monthly_files(tmp_path):

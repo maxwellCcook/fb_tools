@@ -4,8 +4,8 @@ Burn probability analysis — delta burn probability and treatment effect summar
 Four public entry points
 ------------------------
 ``delta_burn_probability``
-    Pixel-wise difference between baseline and treated burn probability rasters.
-    Positive values indicate the treatment reduced burn probability.
+    Pixel-wise treated minus baseline burn probability.
+    Negative values indicate the treatment reduced burn probability.
 
 ``aggregate_ignition_bp``
     Collapse per-ignition rasters into an ensemble surface and a treatment
@@ -67,6 +67,27 @@ def _open_bp(src):
         da = rxr.open_rasterio(Path(src), masked=True).squeeze("band", drop=True)
         return da.astype("float32")
     return src.astype("float32")
+
+
+DELTA_SIGN = "treated_minus_baseline"
+
+
+def _open_delta(src):
+    """
+    Open a delta raster, refusing a file that is not tagged ``DELTA_SIGN``.
+
+    Deltas written before 2026-11-30 are baseline minus treated and carry no
+    tag; reading one here would flip every statistic. A DataArray is taken as
+    given.
+    """
+    da = _open_bp(src)
+    if isinstance(src, (str, Path)) and da.attrs.get("DELTA_SIGN") != DELTA_SIGN:
+        raise ValueError(
+            f"{Path(src).name} is not tagged DELTA_SIGN={DELTA_SIGN!r}: it was written "
+            f"as baseline minus treated (before 2026-11-30) or by another tool. "
+            f"Rebuild it, or pass the DataArray if the sign is known to be treated minus baseline."
+        )
+    return da
 
 
 def _find_bp_tif(directory, model="mtt"):
@@ -251,10 +272,10 @@ def delta_burn_probability(
     verbose=True,
 ):
     """
-    Compute the delta burn probability raster (baseline minus treatment).
+    Compute the delta burn probability raster (treated minus baseline).
 
-    Positive values indicate the treatment reduced burn probability at that
-    pixel.
+    Negative values indicate the treatment reduced burn probability at that
+    pixel. Written files carry the tag ``DELTA_SIGN``.
 
     Parameters
     ----------
@@ -284,7 +305,7 @@ def delta_burn_probability(
     Returns
     -------
     xarray.DataArray
-        Delta burn probability as float32, NaN where masked.  Positive =
+        Delta burn probability as float32, NaN where masked.  Negative =
         treatment reduced BP.
 
     Raises
@@ -308,8 +329,8 @@ def delta_burn_probability(
 
     bl, tr = xr.align(bl, tr, join="left")
 
-    delta = (bl - tr).astype("float32")
-    delta.attrs = dict(bl.attrs)
+    delta = (tr - bl).astype("float32")
+    delta.attrs = {**bl.attrs, "DELTA_SIGN": DELTA_SIGN}
     if bl.rio.crs is not None:
         delta = delta.rio.write_crs(bl.rio.crs)
 
@@ -335,6 +356,7 @@ def delta_burn_probability(
                         .fillna(DELTA_NODATA)
                         .astype("int16")
                         .rio.write_nodata(DELTA_NODATA, encoded=False))
+        out_int.attrs["DELTA_SIGN"] = DELTA_SIGN
         out_int.rio.to_raster(out_path, dtype="int16", nodata=DELTA_NODATA,
                               compress="deflate", predictor=2,
                               tiled=True, blockxsize=256, blockysize=256)
@@ -452,7 +474,8 @@ def aggregate_ignition_bp(
         ``"baseline_max"`` / ``"treated_max"`` : xarray.DataArray
             Per-pixel maximum across ignitions (worst-case ignition).
         ``"delta_mean"`` : xarray.DataArray
-            Treatment delta (see *paired*).  Positive = ``baseline > treated``.
+            Treatment delta, treated minus baseline (see *paired*).  Negative =
+            the treatment lowered BP.
         ``"delta_std"`` : xarray.DataArray or None
             Weighted across-ignition standard deviation of the per-ignition
             delta — an uncertainty surface (``paired=True`` only).
@@ -546,7 +569,7 @@ def aggregate_ignition_bp(
     tr_max  = tr_stack.max(dim="ignition").astype("float32")
 
     # Per-ignition difference.  NaN wherever either run lacks data at the pixel.
-    per_ign_delta = bl_stack - tr_stack
+    per_ign_delta = tr_stack - bl_stack
 
     # Each design fire's own footprint is masked from its own delta before the
     # ensemble is formed — BP ≈ 1 inside the starting perimeter in every arm.
@@ -582,7 +605,7 @@ def aggregate_ignition_bp(
         var = ((dev.fillna(0.0) * w_da).sum(dim="ignition") / wsum)
         delta_std = np.sqrt(var.where(wsum > 0)).astype("float32")
     else:
-        delta_mean = (bl_mean - tr_mean).astype("float32")
+        delta_mean = (tr_mean - bl_mean).astype("float32")
         delta_std  = None
 
     # Preserve CRS on derived surfaces (arithmetic can drop the grid mapping).
@@ -593,6 +616,7 @@ def aggregate_ignition_bp(
         bl_max      = bl_max.rio.write_crs(crs)
         tr_max      = tr_max.rio.write_crs(crs)
         delta_mean  = delta_mean.rio.write_crs(crs)
+        delta_mean.attrs["DELTA_SIGN"] = DELTA_SIGN
         n_ignitions = n_ignitions.rio.write_crs(crs)
         n_burned    = n_burned.rio.write_crs(crs)
         if delta_std is not None:
@@ -666,7 +690,8 @@ def summarize_bp_treatments(
         Zones to summarize — treatment polygons, watersheds, PODs, firesheds.
         Reprojected internally to the raster CRS.
     delta_bp : str, Path, or xarray.DataArray, optional
-        Pre-computed delta raster (positive = treatment reduced BP).  When
+        Pre-computed delta raster, treated minus baseline (negative =
+        treatment reduced BP); a file must carry the ``DELTA_SIGN`` tag.  When
         omitted, both *baseline_bp* and *treatment_bp* must be given and the
         delta is computed here via :func:`delta_burn_probability`.
     id_col : str
@@ -699,7 +724,7 @@ def summarize_bp_treatments(
     pd.DataFrame
         One row per zone with columns: *id_col*, optionally *type_col*,
         ``n_pixels``, ``area_ha``, ``area_ac``, ``dBP_mean``, ``dBP_median``,
-        ``dBP_p95``, ``dBP_max``, ``dBP_min``, ``dBP_sum_ha`` (the
+        ``dBP_p05`` (the strong-reduction tail), ``dBP_p95``, ``dBP_max``, ``dBP_min``, ``dBP_sum_ha`` (the
         area-integrated ``Σ ΔBP × cell_area`` in hectares — the ΔTF_ij
         estimator), ``pct_improved``, ``reliable``, and ``BP_bl_mean`` /
         ``BP_tr_mean`` when source rasters were supplied.
@@ -739,7 +764,7 @@ def summarize_bp_treatments(
             strict_grid=strict_grid, verbose=verbose,
         )
     else:
-        delta = _open_bp(delta_bp)
+        delta = _open_delta(delta_bp)
         delta = _apply_ignition_mask(delta, ignition, verbose=verbose)
 
     bl_da = _open_bp(baseline_bp) if baseline_bp is not None else None
@@ -790,11 +815,12 @@ def summarize_bp_treatments(
             "area_ac":     round(n * cell_ac, 2),
             "dBP_mean":    float(np.mean(vals))   if n else np.nan,
             "dBP_median":  float(np.median(vals)) if n else np.nan,
+            "dBP_p05":     float(np.percentile(vals, 5))  if n else np.nan,
             "dBP_p95":     float(np.percentile(vals, 95)) if n else np.nan,
             "dBP_max":     float(np.max(vals))    if n else np.nan,
             "dBP_min":     float(np.min(vals))    if n else np.nan,
             "dBP_sum_ha":  float(np.sum(vals) * cell_ha) if n else np.nan,
-            "pct_improved": float(np.mean(vals > 0) * 100.0) if n else np.nan,
+            "pct_improved": float(np.mean(vals < 0) * 100.0) if n else np.nan,
             "reliable":    bool(n >= min_pixels),
         })
 
@@ -855,7 +881,8 @@ def downwind_treatment_effect(
         own ``.crs`` (GeoDataFrame/GeoSeries), then *src_crs*, then the raster
         CRS is assumed.
     delta_bp : xarray.DataArray, str, or Path
-        Delta burn probability raster (positive = treatment reduced BP).
+        Delta burn probability raster, treated minus baseline (negative =
+        treatment reduced BP); a file must carry the ``DELTA_SIGN`` tag.
     wind_direction : float, optional
         Prevailing wind azimuth in degrees from north (0–360), meteorological
         convention (the direction the wind blows *from*).  Takes precedence
@@ -883,7 +910,7 @@ def downwind_treatment_effect(
         ``{"mean_delta_bp", "median_delta_bp", "max_delta_bp",
            "sum_delta_bp_ha", "n_pixels", "area_improved_ha",
            "pct_area_improved", "wind_direction", "downwind_azimuth"}``.
-        ``area_improved_ha`` counts pixels where delta BP > 0.
+        ``area_improved_ha`` counts pixels where delta BP < 0.
 
     Raises
     ------
@@ -920,7 +947,7 @@ def downwind_treatment_effect(
             f"wind_direction={wd} is outside 0–360 degrees."
         )
 
-    delta = _open_bp(delta_bp)
+    delta = _open_delta(delta_bp)
     delta = _apply_ignition_mask(delta, ignition, verbose=verbose)
 
     # ── Resolve geometry and reproject it to the raster CRS ──────────────────
@@ -989,7 +1016,7 @@ def downwind_treatment_effect(
             "downwind_azimuth":  downwind_azimuth,
         }
 
-    improved = vals > 0
+    improved = vals < 0
     return {
         "mean_delta_bp":     float(np.mean(vals)),
         "median_delta_bp":   float(np.median(vals)),

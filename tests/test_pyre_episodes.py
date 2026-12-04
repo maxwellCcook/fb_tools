@@ -163,7 +163,11 @@ def _write_run(run_dir, toa, meta):
     for k, a in layers.items():
         with rasterio.open(run_dir / f"{k}.tif", "w", **prof) as dst:
             dst.write(a.astype("float32"), 1)
-    (run_dir / "manifest.json").write_text(json.dumps({**meta, "seed": 7, "spot_config": None, "duration_h": 48.0}))
+    (run_dir / "layers").mkdir()                                    # the slope the run burned on: 0.75 rise/run
+    with rasterio.open(run_dir / "layers" / "slope.tif", "w", **prof) as dst:
+        dst.write(np.full(toa.shape, 0.75, dtype="float32"), 1)
+    (run_dir / "manifest.json").write_text(json.dumps({"layers_dir": str(run_dir / "layers"), **meta, "seed": 7,
+                                                       "spot_config": None, "duration_h": 48.0}))
 
 
 def test_aggregate_and_paired_deltas(tmp_path):
@@ -195,11 +199,19 @@ def test_aggregate_and_paired_deltas(tmp_path):
     assert rd("ArrivalProb_d1")[0, 0] == 0.5 and rd("ArrivalProb_d1")[1, 0] == 1.0
     assert rd("ArrivalProb_d2")[0, 0] == 1.0 and rd("ArrivalProb_d2")[3, 0] == 0.0
     assert "ArrivalProb_d21" not in paths                           # past the 2-day runs
-    # expected firebrands: 5e-11 * 60 * I / R * cell area, averaged over realizations
-    fb = rd("Firebrands")
-    assert fb[0, 0] == pytest.approx(5e-11 * 60 * 100.0 / 5.0 * 100.0, rel=1e-5) and fb[3, 0] == 0.0
+    # expected firebrands: 5e-11 * 60 * I / R * cell area, averaged over realizations;
+    # the area is on the slope the run burned on: sqrt(1 + 0.75^2) = 1.25
+    fb, flat_fb = rd("Firebrands"), 5e-11 * 60 * 100.0 / 5.0 * 100.0
+    assert fb[0, 0] == pytest.approx(1.25 * flat_fb, rel=1e-5) and fb[3, 0] == 0.0
+    assert rasterio.open(paths["Firebrands"]).tags()["FIREBRAND_AREA"] == "slope"
+    flat = po.aggregate_realizations([tmp_path / "a", tmp_path / "a2"], tmp_path / "flat", slope=None, verbose=False)
+    with rasterio.open(flat["Firebrands"]) as src:
+        assert src.read(1)[0, 0] == pytest.approx(flat_fb, rel=1e-5) and src.tags()["FIREBRAND_AREA"] == "planimetric"
+    (tmp_path / "a2" / "layers" / "slope.tif").unlink()             # a run whose layers are not on this machine
+    with pytest.raises(FileNotFoundError, match="slope=None"):
+        po.aggregate_realizations([tmp_path / "a", tmp_path / "a2"], tmp_path / "gone", verbose=False)
     assert set(paths) == {"BurnProb", "AvgFlameLength", "AvgTime", "n_burned", "ArrivalProb_d1",
-                          "ArrivalProb_d2", "Firebrands"}
+                          "ArrivalProb_d2", "Firebrands"}                  # no footprint in these manifests
 
     res = pd.DataFrame({"out_dir": [tmp_path / "a", tmp_path / "b"], "status": ["ok", "ok"]})
     summ = po.summarize_runs(res, day_marks=(1, 2, 21))
@@ -208,6 +220,35 @@ def test_aggregate_and_paired_deltas(tmp_path):
     d = po.paired_deltas(summ, baseline="a", treated="b")
     assert len(d) == 1 and d.d_area_d1_ha.iloc[0] == pytest.approx(-0.04)
     assert d.d_max_toa_h.iloc[0] == pytest.approx(24.0)
+
+
+def test_aggregate_counts_ignition_footprints(tmp_path):
+    """The footprint has no arrival time: it is out of BurnProb and counted in n_ignited."""
+    toa = np.full((4, 4), np.nan, dtype="float32")
+    toa[0, :] = 60.0
+    foot = {"ignition_window": [1, 1, 2, 2], "ignition_mask": ["10", "11"]}
+    _write_run(tmp_path / "a", toa, {"arm": "a", "ignition_id": "i", **foot})
+    _write_run(tmp_path / "b", toa, {"arm": "a", "ignition_id": "j"})         # an older run, no mask
+    assert po.ignition_cells(foot, (4, 4)).nonzero()[0].tolist() == [1, 2, 2]
+    paths = po.aggregate_realizations([tmp_path / "a", tmp_path / "b"], tmp_path / "agg", firebrands=False,
+                                      verbose=False)
+    n_ign = rasterio.open(paths["n_ignited"]).read(1)
+    assert n_ign.sum() == 3 and n_ign[1, 1] == 1 and n_ign[1, 2] == 0
+    assert rasterio.open(paths["BurnProb"]).read(1)[1, 1] == 0.0
+    only_old = po.aggregate_realizations([tmp_path / "b"], tmp_path / "old", firebrands=False, verbose=False)
+    assert "n_ignited" not in only_old
+
+
+def test_summaries_are_not_rounded_before_differencing(tmp_path):
+    """A 3-minute paired delay survives: summaries used to round arrival to 0.1 h."""
+    key = {"condition_id": "c", "ignition_id": "i", "episode_id": "e"}
+    for arm, t in (("a", 61.0), ("b", 64.0)):
+        _write_run(tmp_path / arm, np.full((4, 4), t, dtype="float32"), {**key, "arm": arm})
+    res = pd.DataFrame({"out_dir": [tmp_path / "a", tmp_path / "b"], "status": ["ok", "ok"]})
+    summ = po.summarize_runs(res, zones={"z": np.ones((4, 4), bool)}, day_marks=(1,))
+    d = po.paired_deltas(summ, baseline="a", treated="b")
+    assert d.d_z_arrival_h.iloc[0] == pytest.approx(0.05, abs=1e-5)
+    assert d.d_max_toa_h.iloc[0] == pytest.approx(0.05, abs=1e-5)
 
 
 def test_paired_deltas_reached_outcome():

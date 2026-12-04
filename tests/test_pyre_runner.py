@@ -143,6 +143,12 @@ def test_cached_manifest_is_reused_only_for_the_identical_request(layers, weathe
     first = pyre.run_realization(layers, weather, ignition, tmp_path / "r", seed=11, **kw)
     again = pyre.run_realization(layers, weather, ignition, tmp_path / "r", seed=11, **kw)
     assert again == first and "request_hash" in first
+    import rasterio                                                 # the footprint: in the manifest, not in the raster
+    from fb_tools.spread.pyre_outputs import ignition_cells
+    with rasterio.open(tmp_path / "r" / "time_of_arrival.tif") as src:
+        toa = src.read(1)
+    foot = ignition_cells(first, toa.shape)
+    assert foot.sum() == first["n_ignition_cells"] > 0 and not np.isfinite(toa[foot]).any()
     reseeded = pyre.run_realization(layers, weather, ignition, tmp_path / "r", seed=12, **kw)
     assert reseeded["seed"] == 12 and reseeded["request_hash"] != first["request_hash"]
     (r0, c0), win = ignition

@@ -355,12 +355,12 @@ def realization_transmission(run_dir, *, treated, block_ids, atom_ids=None, writ
         got = np.where(np.isfinite(a_arr))[0]
         atoms = pd.DataFrame({**keys, "atom_id": got + 1, "arrival_h": a_arr[got]})
 
-    summary = {**keys, "burned_ha": round(float(burned.sum() * cell_ha), 2),
-               "treated_ha_burned": round(float(hit.sum() * cell_ha), 2),
+    summary = {**keys, "burned_ha": float(burned.sum() * cell_ha),
+               "treated_ha_burned": float(hit.sum() * cell_ha),
                "trt_arrival_h": t_trt,
-               "shadow_ha": round(float(shadow.sum() * cell_ha), 2),       # expected area burned through a treatment
+               "shadow_ha": float(shadow.sum() * cell_ha),       # expected area burned through a treatment
                "n_ember_starts": n_starts,
-               "ember_descent_ha": round(float(ember.sum() * cell_ha), 2),  # expected area the shadow cannot trace
+               "ember_descent_ha": float(ember.sum() * cell_ha),  # expected area the shadow cannot trace
                "n_blocks_reached": int(len(reached)),
                "n_blocks_intercepted": int((blocks.shadow_frac >= 0.5).sum()),
                "n_atoms_reached": int(len(atoms))}

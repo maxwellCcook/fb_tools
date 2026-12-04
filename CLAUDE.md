@@ -118,6 +118,8 @@ what is logged there.
 - **Units the engine wants** (each unit-tested): wind km/h, temperature °C, direction met FROM,
   moistures as fractions, slope rise/run (LCP `SLPD` degrees → `tan`; never `load_landfire`),
   `time_of_arrival` minutes (`AvgTime.tif` written in days). `ignite_cells` window is −1 inside.
+  **The engine writes nothing inside the ignition footprint**: it is not in `BurnProb` or `burned_ha`; the
+  manifest's `ignition_mask` (`pyre_outputs.ignition_cells`) is its only record, summed as `n_ignited`.
 - **Pairing**: seed = `seed_for(base, ignition, episode, condition)`, never the arm; ignition
   rasterized once per footprint; `assert_crn_contract` before any run. Sham arm gives Δ = 0 exactly.
 - **Physics settings, stamped in every manifest**: crown gate (production 0.0; stock 0.4 is a

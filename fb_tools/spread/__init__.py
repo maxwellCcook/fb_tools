@@ -36,7 +36,7 @@ from .episodes import (select_episodes, dates_from_fod, fod_discovery_dates, dat
                        layer_bounds_lonlat, block_factors, episode_wind_cube, write_wind_cube,
                        load_wind_cube, wind_cube_summary,
                        weather_arrays, write_episode_frames, weather_from_scenario, episode_weather_report)
-from .pyre_outputs import (read_realization, summarize_realization, summarize_runs, paired_deltas,
+from .pyre_outputs import (read_realization, ignition_cells, run_slope, summarize_realization, summarize_runs, paired_deltas,
                            suppression_summary, suppression_batch,
                            aggregate_realizations, firebrand_production, REALIZATION_LAYERS, edge_contact,
                            prune_realizations)
@@ -52,7 +52,7 @@ __all__ = [
     "layer_bounds_lonlat", "block_factors", "episode_wind_cube", "write_wind_cube", "load_wind_cube",
     "wind_cube_summary",
     "write_episode_frames", "read_realization", "summarize_realization", "summarize_runs",
-    "paired_deltas", "suppression_summary", "suppression_batch", "aggregate_realizations", "prune_realizations", "firebrand_production", "REALIZATION_LAYERS",
+    "paired_deltas", "ignition_cells", "run_slope", "suppression_summary", "suppression_batch", "aggregate_realizations", "prune_realizations", "firebrand_production", "REALIZATION_LAYERS",
     "read_daily_acres",
     "check_domain_adequacy",
     "delta_burn_probability",

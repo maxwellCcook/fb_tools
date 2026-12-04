@@ -593,3 +593,40 @@ the engine's `order_frontier_cells` → `score_frontier_cells` → `select_front
   DataArray is taken as given. Delta SDI rasters are tagged but nothing reads the tag — `tealom` consumes them
   and must be checked for a sign assumption before its next run. No raster on disk was rebuilt.
 
+## 2026-12-03 (ignition footprint in `BurnProb`, Max)
+
+- **The audit note was backwards.** The engine writes no arrival time (or any other layer) inside the ignition
+  footprint: on a 61-cell disc only the ring the front crossed afterwards has values (three `spotcheck` runs in
+  `pyre_example`; now asserted on an engine run in `test_cached_manifest_is_reused_only_for_the_identical_request`).
+  So a run's own footprint is **not** in `BurnProb`, `n_burned`, `AvgTime`, or in `burned_ha` / `area_d*_ha`
+  (~5.5 ha per fire at that footprint). `BurnProb` is already footprint-free, as the FSPro deltas are by masking.
+- **Decided: record the mask, add a count; engine rasters stay as written.** `run_realization` writes
+  `ignition_mask` (rows of 0/1 over `ignition_window`) to the manifest — it was the only place the footprint could
+  be kept. `pyre_outputs.ignition_cells(manifest, shape)` reads it; `aggregate_realizations` writes `n_ignited`
+  (runs that started in the cell). Runs on disk from before today hold no mask: they are left out of `n_ignited`
+  with a printed note, and the raster is not written if no run has one. The mask is not part of the request hash,
+  so a cached run is not re-run to get it. Not taken: filling the footprint with arrival 0.
+- **Open**: reported burned area leaves the footprint out. Add `n_ignition_cells × cell area` where a total fire
+  size is quoted; the paired area delta is unaffected (same footprint in every arm).
+
+## 2026-12-03 (firebrand slope correction, Max)
+
+- **Decided: firebrand cell area is on the slope, as in the engine.** `aggregate_realizations` and
+  `summarize_realization` / `summarize_runs` take `slope="layers"` (default): `run_slope` reads `slope.tif`
+  (rise/run) from each run's `layers_dir`, once per folder, and the area is `cell × sqrt(1 + slope²)` (+15 % at
+  30°). An array is used as given; `slope=None` is planimetric. A run whose layers are not on this machine
+  **raises** rather than falling back to flat cells — pass `slope=None` to say so. `Firebrands.tif` is tagged
+  `FIREBRAND_AREA` = `slope` / `planimetric`.
+- **Changed numbers**: `Firebrands.tif`, and the `firebrands` / `{zone}_firebrands` summary columns (flat before
+  unless a slope was passed, which the notebook never did). 01f's ensemble folder name gains `_slopefb` so the
+  earlier flat products are not read back. Burn and arrival products are untouched.
+
+## 2026-12-04 (rounding before differencing, Max)
+
+- **Decided: per-run summaries store full precision; round where a table is printed.** Rounding removed from
+  `summarize_realization` (arrival and `max_toa_h` were at 0.1 h = 6 min, against near-field delays of ~0.4 h),
+  `suppression_summary` and the fire summary of `realization_transmission`. The manifest's own `burned_ha` /
+  `held_ha` / `wall_s` stay rounded — a run record, never differenced (`n_burned` is exact). A `summary.csv`
+  written before today holds rounded values until rebuilt. Test:
+  `test_summaries_are_not_rounded_before_differencing`. **Audit item 2 is closed.**
+

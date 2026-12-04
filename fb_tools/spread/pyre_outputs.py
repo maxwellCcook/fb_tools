@@ -159,6 +159,52 @@ def firebrand_production(fireline_intensity, spread_rate, cell_area_m2, *, slope
     return np.nan_to_num(firebrands_per_unit_heat * heat * area)
 
 
+def run_slope(manifest, shape, slope="layers", cache=None):
+    """
+    Slope (rise/run) for a run's firebrand cell area.
+
+    Parameters
+    ----------
+    manifest : dict
+    shape : tuple
+        Run grid shape; the slope must match it.
+    slope : "layers", 2-D array or None
+        ``"layers"`` reads ``slope.tif`` from the run's ``layers_dir`` (the
+        slope the engine burned on); an array is used as given; ``None`` means
+        planimetric cells.
+    cache : dict, optional
+        ``{path: array}`` so a batch reads each layers folder once.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``"layers"`` is asked for and the run's slope layer is not on this
+        machine — pass an array, or ``None`` for planimetric area.
+    """
+    if slope is None:
+        return None
+    if isinstance(slope, str):
+        if slope != "layers":
+            raise ValueError(f"slope must be 'layers', an array or None, got {slope!r}")
+        fp = Path(manifest.get("layers_dir") or "") / "slope.tif"
+        if cache is not None and fp in cache:
+            slope = cache[fp]
+        else:
+            if not manifest.get("layers_dir") or not fp.exists():
+                raise FileNotFoundError(
+                    f"no slope layer for this run ({fp}); pass slope=<rise/run array> or slope=None "
+                    f"for planimetric firebrand area")
+            import rasterio
+            with rasterio.open(fp) as src:
+                slope = src.read(1)
+            if cache is not None:
+                cache[fp] = slope
+    slope = np.asarray(slope, dtype="float64")
+    if slope.shape != tuple(shape):
+        raise ValueError(f"slope {slope.shape} is not on the run grid {tuple(shape)}")
+    return slope
+
+
 def zone_masks(zones, transform, shape, id_col="zone"):
     """
     Rasterize zone polygons -> ``{zone_id: bool mask}`` (all_touched). A dict of
@@ -172,7 +218,7 @@ def zone_masks(zones, transform, shape, id_col="zone"):
 
 
 def summarize_realization(run_dir, *, zones=None, id_col="zone", day_marks=DAY_MARKS,
-                          firebrands_per_unit_heat=None, slope=None):
+                          firebrands_per_unit_heat=None, slope="layers", _slope_cache=None):
     """
     Per-realization metrics.
 
@@ -189,8 +235,9 @@ def summarize_realization(run_dir, *, zones=None, id_col="zone", day_marks=DAY_M
     firebrands_per_unit_heat : float, optional
         Flux for :func:`firebrand_production`; defaults to the run's
         ``spot_config`` value, else pyretechnics' 5e-11.
-    slope : 2-D array, optional
-        Rise/run for slope-corrected cell area.
+    slope : "layers", 2-D array or None
+        Slope for the firebrand cell area (:func:`run_slope`): the run's own
+        slope layer (default), a rise/run array, or ``None`` for planimetric.
 
     Returns
     -------
@@ -206,29 +253,29 @@ def summarize_realization(run_dir, *, zones=None, id_col="zone", day_marks=DAY_M
     cell_ha = r["res_m"] ** 2 / 1e4
     flux = _flux(man, firebrands_per_unit_heat)
     fb = firebrand_production(r["fireline_intensity"], r["spread_rate"], r["res_m"] ** 2,
-                              slope=slope, firebrands_per_unit_heat=flux)
+                              slope=run_slope(man, toa.shape, slope, _slope_cache), firebrands_per_unit_heat=flux)
 
     out = {k: man.get(k) for k in ("arm", "ignition_id", "episode_id", "condition_id", "seed")}
     out.update({
-        "burned_ha": round(float(burned.sum() * cell_ha), 3),
-        "crown_frac": round(float((ft[burned] >= 2).mean()), 4) if burned.any() else np.nan,
-        "fl_p95_m": round(float(np.nanpercentile(r["flame_length"], 95)), 2),
-        "fi_p95_kw_m": round(float(np.nanpercentile(r["fireline_intensity"], 95)), 0),
-        "max_toa_h": round(float(np.nanmax(toa) / 60.0), 1),
+        "burned_ha": float(burned.sum() * cell_ha),
+        "crown_frac": float((ft[burned] >= 2).mean()) if burned.any() else np.nan,
+        "fl_p95_m": float(np.nanpercentile(r["flame_length"], 95)),
+        "fi_p95_kw_m": float(np.nanpercentile(r["fireline_intensity"], 95)),
+        "max_toa_h": float(np.nanmax(toa) / 60.0),
         "firebrands": float(fb.sum()),
     })
     max_h = float(man.get("duration_h", np.inf))
     for d in day_marks:
         if d * 24.0 <= max_h:
-            out[f"area_d{d}_ha"] = round(float((toa <= d * 1440).sum() * cell_ha), 3)
+            out[f"area_d{d}_ha"] = float((toa <= d * 1440).sum() * cell_ha)
 
     if zones is not None:
         for zid, m in zone_masks(zones, r["transform"], toa.shape, id_col).items():
             zb = burned & m
-            out[f"{zid}_arrival_h"] = round(float(np.nanmin(toa[m]) / 60.0), 1) if zb.any() else np.nan
-            out[f"{zid}_frac_burned"] = round(float(zb.sum() / max(m.sum(), 1)), 4)
-            out[f"{zid}_fi_mean"] = round(float(r["fireline_intensity"][zb].mean()), 0) if zb.any() else np.nan
-            out[f"{zid}_crown_frac"] = round(float((ft[zb] >= 2).mean()), 4) if zb.any() else np.nan
+            out[f"{zid}_arrival_h"] = float(np.nanmin(toa[m]) / 60.0) if zb.any() else np.nan
+            out[f"{zid}_frac_burned"] = float(zb.sum() / max(m.sum(), 1))
+            out[f"{zid}_fi_mean"] = float(r["fireline_intensity"][zb].mean()) if zb.any() else np.nan
+            out[f"{zid}_crown_frac"] = float((ft[zb] >= 2).mean()) if zb.any() else np.nan
             out[f"{zid}_firebrands"] = float(fb[m].sum())
     return out
 
@@ -266,18 +313,18 @@ def suppression_summary(run_dir, changed=None):
     step_h = float(man.get("step_h") or 1.0)
     first = held[h].min() if h.any() else np.nan
     out.update({
-        "held_ha": round(float(h.sum() * cell_ha), 3),
-        "held_in_changed_ha": round(float((h & changed).sum() * cell_ha), 3) if changed is not None else np.nan,
-        "held_in_changed_share": round(float((h & changed).sum() / h.sum()), 4) if changed is not None and h.any() else np.nan,
+        "held_ha": float(h.sum() * cell_ha),
+        "held_in_changed_ha": float((h & changed).sum() * cell_ha) if changed is not None else np.nan,
+        "held_in_changed_share": float((h & changed).sum() / h.sum()) if changed is not None and h.any() else np.nan,
         "containment_target": man.get("containment_target"),
         "frozen_sectors": man.get("frozen_sectors"),
-        "first_hold_h": round(float(first * step_h), 2) if h.any() else np.nan,
+        "first_hold_h": float(first * step_h) if h.any() else np.nan,
         "sdi_known_share": man.get("sdi_known_share"),
     })
     for d in (1, 3):
         at = log[log.hour <= d * 24] if len(log) else log
-        out[f"target_d{d}"] = round(float(at.target.iloc[-1]), 4) if len(at) and "target" in at else np.nan
-        out[f"held_ha_d{d}"] = round(float(np.isfinite(held[(held > 0) & (held * step_h <= d * 24)]).sum() * cell_ha), 3)
+        out[f"target_d{d}"] = float(at.target.iloc[-1]) if len(at) and "target" in at else np.nan
+        out[f"held_ha_d{d}"] = float(np.isfinite(held[(held > 0) & (held * step_h <= d * 24)]).sum() * cell_ha)
     return out
 
 
@@ -289,7 +336,8 @@ def suppression_batch(results, changed=None):
 
 def summarize_runs(results, **kwargs):
     """:func:`summarize_realization` over a ``run_batch`` result; skips rows with ``status != "ok"``."""
-    rows = [summarize_realization(r["out_dir"], **kwargs)
+    cache = {}
+    rows = [summarize_realization(r["out_dir"], _slope_cache=cache, **kwargs)
             for _, r in results.iterrows() if r["status"] == "ok"]
     return pd.DataFrame(rows)
 
@@ -320,6 +368,23 @@ def paired_deltas(summary, *, baseline, treated, cols=None):
             [in_b & in_t, in_b, in_t], ["both", "prevented", "induced"], "neither")
     d.insert(0, "seed", b["seed"])
     return d.reset_index()
+
+
+def ignition_cells(manifest, shape):
+    """
+    Boolean footprint of a run's ignition on the run grid, or ``None``.
+
+    The engine writes no arrival time inside the footprint, so the manifest's
+    ``ignition_mask`` (rows of ``"0"``/``"1"`` over ``ignition_window``) is the
+    only record of it. Runs written before 2026-12-03 have none.
+    """
+    rows, win = manifest.get("ignition_mask"), manifest.get("ignition_window")
+    if not rows or not win:
+        return None
+    r0, c0, h, w = win
+    out = np.zeros(shape, dtype=bool)
+    out[r0:r0 + h, c0:c0 + w] = np.array([[ch == "1" for ch in row] for row in rows], dtype=bool)
+    return out
 
 
 def one_arm(run_dirs, arm=None):
@@ -363,7 +428,7 @@ def _run_weights(weights, ignition_ids):
 
 
 def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_marks=DAY_MARKS, firebrands=True,
-                           firebrands_per_unit_heat=None, verbose=True):
+                           firebrands_per_unit_heat=None, slope="layers", verbose=True):
     """
     Collapse one arm's realizations into ensemble rasters, streaming one run at a time.
 
@@ -385,13 +450,21 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
         averaged over realizations (:func:`firebrand_production`; 0 where unburned).
     firebrands_per_unit_heat : float, optional
         Flux override; default each run's ``spot_config`` value.
+    slope : "layers", 2-D array or None
+        Slope for the firebrand cell area (:func:`run_slope`): each run's own
+        slope layer (default), a rise/run array, or ``None`` for planimetric.
+        ``Firebrands.tif`` is tagged ``FIREBRAND_AREA`` = ``slope`` or ``planimetric``.
 
     Returns
     -------
     dict
         ``{name: Path}`` for ``BurnProb`` (fraction burned, 0 unburned),
         ``AvgFlameLength`` (m, NaN outside), ``AvgTime`` (**days**, NaN outside),
-        ``n_burned`` (count of runs, unweighted), ``ArrivalProb_d{d}``, ``Firebrands``.
+        ``n_burned`` (count of runs, unweighted), ``ArrivalProb_d{d}``, ``Firebrands``,
+        and ``n_ignited`` (count of runs that started in the cell; written when any
+        run's manifest holds its footprint). A run's own footprint carries no
+        arrival time, so it is **not** in ``BurnProb``, ``n_burned`` or the
+        averages — mask with ``n_ignited > 0`` where that matters.
 
     Raises
     ------
@@ -407,18 +480,25 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
     layers = ["time_of_arrival", "flame_length"] + (["fireline_intensity", "spread_rate"] if firebrands else [])
     sums = None
     max_h = 0.0
+    n_no_mask = 0
+    slope_cache = {}
     for rd, w in zip(run_dirs, w_run):
         r = read_realization(rd, layers=layers)
         toa = r["time_of_arrival"]
         b = np.isfinite(toa)
         if sums is None:
             z = lambda dt: np.zeros(b.shape, dtype=dt)          # noqa: E731
-            sums = {"n": z("int32"), "w": z("float64"), "fl": z("float64"), "toa": z("float64"), "fb": z("float64"),
+            sums = {"ign": z("int32"), "n": z("int32"), "w": z("float64"), "fl": z("float64"), "toa": z("float64"), "fb": z("float64"),
                     "arr": {d: z("float64") for d in day_marks}}
             cell_m2 = r["res_m"] ** 2
             ref = r
         else:
             assert_same_grid(ref, r, label=str(rd))
+        ign = ignition_cells(r["manifest"], b.shape)
+        if ign is None:
+            n_no_mask += 1
+        else:
+            sums["ign"] += ign
         sums["n"] += b
         sums["w"] += w * b
         sums["fl"][b] += w * r["flame_length"][b]
@@ -427,6 +507,7 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
             a += w * (toa <= d * 1440.0)
         if firebrands:
             fb = firebrand_production(r["fireline_intensity"], r["spread_rate"], cell_m2,
+                                      slope=run_slope(r["manifest"], b.shape, slope, slope_cache),
                                       firebrands_per_unit_heat=_flux(r["manifest"], firebrands_per_unit_heat))
             sums["fb"][b] += w * fb[b]
         max_h = max(max_h, float(r["manifest"].get("duration_h", np.nanmax(toa) / 60.0 if b.any() else 0.0)))
@@ -444,10 +525,17 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
             rasters[f"ArrivalProb_d{d}"] = (a / w_total).astype("float32")
     if firebrands:
         rasters["Firebrands"] = (sums["fb"] / w_total).astype("float32")
+    if n_no_mask < n_runs:
+        rasters["n_ignited"] = sums["ign"]
+    if n_no_mask and verbose:
+        print(f"[aggregate_realizations] {n_no_mask} of {n_runs} runs hold no ignition footprint (written before "
+              f"2026-12-03): {'not counted in n_ignited' if n_no_mask < n_runs else 'n_ignited not written'}")
 
     out_dir = Path(out_dir)
     paths = {name: write_geotiff(out_dir / f"{name}.tif", a, transform=ref["transform"], crs=ref["crs"],
-                                 nodata=None if a.dtype.kind == "i" else np.nan)
+                                 nodata=None if a.dtype.kind == "i" else np.nan,
+                                 tags={"FIREBRAND_AREA": "planimetric" if slope is None else "slope"}
+                                 if name == "Firebrands" else None)
              for name, a in rasters.items()}
     if verbose:
         print(f"[aggregate_realizations] {n_runs} realizations{'' if weights is None else ', weighted'} "

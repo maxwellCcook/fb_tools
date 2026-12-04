@@ -469,6 +469,8 @@ def run_realization(layers_dir, weather, ignition, out_dir, *, seed, duration_h,
         "foliar_moisture": foliar_moisture, "layers_dir": str(layers_dir),
         "adjustments": sorted(adjustments) if adjustments else [],
         "ignition_window": [r0, c0, *win.shape], "n_ignition_cells": int((win < 0).sum()),
+        # the engine writes no arrival time inside the footprint, so this is its only record
+        "ignition_mask": ["".join("1" if v < 0 else "0" for v in row) for row in np.asarray(win)],
         "wind_cube_shape": list(np.shape(weather["wind_speed_10m"])),
         "n_burned": n_burned, "burned_ha": round(n_burned * res * res / 1e4, 2),
         "stop_condition": stop_condition, "stop_time_min": float(out["stop_time"]),

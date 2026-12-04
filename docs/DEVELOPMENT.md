@@ -123,7 +123,9 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
 2. Items that change a reported number *(decision each)*: ~~HRRR wind rotation~~ (fixed 2026-11-30; wind
    cubes and the 00c pyrome wind tables need rebuilding); ~~arrivals never reached in `paired_deltas`~~ (`d_<x>_reached` outcome column,
    2026-11-30); ~~sign of differences~~ (treated − baseline everywhere, 2026-11-30; untagged delta rasters are refused);
-   ignition footprint in pyretechnics `BurnProb`; firebrand slope correction; rounding before differencing.
+   ~~ignition footprint in pyretechnics `BurnProb`~~ (it was never in: the engine writes nothing inside the
+   footprint; mask recorded in the manifest, `n_ignited` added, 2026-12-03); ~~firebrand slope correction~~ (area on each run's slope by default,
+   2026-12-03); ~~rounding before differencing~~ (summaries at full precision, 2026-12-04). **Done 2026-12-04.**
 3. Minor fixes found in the audit. **Done 2026-12-03.**
 4. pyretechnics upgrade test (2026.8.10 → 2026.11.20) in the existing `fb_pyre` environment, on a small
    reference case. The 2026.10.20 release corrects under-predicted spread and intensity and changes the license.

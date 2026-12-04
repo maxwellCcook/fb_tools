@@ -21,9 +21,15 @@ from ..utils.io import write_geotiff
 
 DAY_MARKS = (1, 2, 3, 5, 7, 14, 21)
 
+#: Columns that identify one paired realization across arms (the seed is a function of these).
+PAIR_KEY = ["condition_id", "ignition_id", "episode_id"]
+
 #: What one realization writes (``models.pyre`` imports this; the first entry is spread-only).
 REALIZATION_LAYERS = ("time_of_arrival", "fire_type", "spread_rate", "spread_direction",
                       "fireline_intensity", "flame_length")
+
+#: What the per-run summaries read; ``spread_direction`` is written but not summarized.
+SUMMARY_LAYERS = tuple(n for n in REALIZATION_LAYERS if n != "spread_direction")
 
 DEFAULT_FIREBRAND_FLUX = 5e-11        # pyretechnics' ``firebrands_per_unit_heat``
 
@@ -194,7 +200,7 @@ def summarize_realization(run_dir, *, zones=None, id_col="zone", day_marks=DAY_M
         reached), ``{zone}_frac_burned``, ``{zone}_fi_mean``, ``{zone}_crown_frac``,
         ``{zone}_firebrands``.
     """
-    r = read_realization(run_dir)
+    r = read_realization(run_dir, layers=SUMMARY_LAYERS)
     man, toa, ft = r["manifest"], r["time_of_arrival"], r["fire_type"]
     burned = np.isfinite(toa)
     cell_ha = r["res_m"] ** 2 / 1e4
@@ -300,7 +306,7 @@ def paired_deltas(summary, *, baseline, treated, cols=None):
     only), ``"induced"`` (treated only) or ``"neither"``. Report the prevented
     rate first, then the delay among ``"both"``.
     """
-    key = ["condition_id", "ignition_id", "episode_id"]
+    key = PAIR_KEY
     b = summary[summary.arm == baseline].set_index(key)
     t = summary[summary.arm == treated].set_index(key)
     if not b.index.equals(t.index):

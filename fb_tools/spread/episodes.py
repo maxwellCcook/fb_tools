@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from ..weather.gridmet import load_gridmet_pyrome_cache
-from ..weather.hrrr import longest_true_run, uv_to_speed_dir
+from ..weather.hrrr import longest_true_run, speed_dir_to_uv, uv_to_speed_dir
 from ..weather.nfdrs import calc_live_fm_from_dead
 from ..weather.rtma import build_rtma_dead_fm, load_rtma_csv
 
@@ -113,7 +113,7 @@ def select_episodes(pyrome_id, erc_cache_dir, *, severity="p97", n=5, duration_d
     else:
         cands = []
         for ts in pd.to_datetime(pd.Series(list(dates))).dropna().dt.normalize().drop_duplicates().sort_values():
-            y, d = ts.year, (ts - pd.Timestamp(year=ts.year, month=4, day=1)).days + 1
+            y, d = ts.year, (ts - pd.Timestamp(ts.year, *SEASON_START)).days + 1
             if y not in yrs or not 1 <= d <= SEASON_DAYS:
                 dropped["outside the ERC climatology"] = dropped.get("outside the ERC climatology", 0) + 1
             elif d > last_start:
@@ -583,10 +583,9 @@ def load_wind_cube(path):
 
 def wind_cube_summary(cube):
     """Per-hour domain mean / max speed (km/h) and vector-mean direction of a wind cube, for plots."""
-    ws, wd = cube["wind_speed_10m"], np.radians(cube["upwind_direction"])
+    ws = cube["wind_speed_10m"]
     n_t = ws.shape[0]
-    u = -(ws * np.sin(wd)).reshape(n_t, -1).mean(axis=1)
-    v = -(ws * np.cos(wd)).reshape(n_t, -1).mean(axis=1)
+    u, v = (a.reshape(n_t, -1).mean(axis=1) for a in speed_dir_to_uv(ws, cube["upwind_direction"]))
     return pd.DataFrame({"hour": np.arange(n_t), "ws_mean": ws.reshape(n_t, -1).mean(axis=1),
                          "ws_p90": np.percentile(ws.reshape(n_t, -1), 90, axis=1),
                          "ws_max": ws.reshape(n_t, -1).max(axis=1),
@@ -647,8 +646,7 @@ def episode_weather_report(episodes, frames, wind_cubes=None, *, fire_hours_utc=
             c = load_wind_cube(wind_cubes[eid])
             s = wind_cube_summary(c)
             s = s[pd.to_datetime(f.datetime_utc).dt.hour.reindex(s.hour).isin(fire_hours_utc).values]
-            u = -(c["wind_speed_10m"] * np.sin(np.radians(c["upwind_direction"]))).mean()
-            v = -(c["wind_speed_10m"] * np.cos(np.radians(c["upwind_direction"]))).mean()
+            u, v = (a.mean() for a in speed_dir_to_uv(c["wind_speed_10m"], c["upwind_direction"]))
             row.update({"ws_hrrr_mean_p50_kmh": round(float(s.ws_mean.quantile(0.5)), 1),
                         "ws_hrrr_mean_p97_kmh": round(float(s.ws_mean.quantile(0.97)), 1),
                         "ws_hrrr_max_p97_kmh": round(float(s.ws_max.quantile(0.97)), 1),

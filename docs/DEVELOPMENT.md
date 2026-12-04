@@ -27,6 +27,17 @@ Detailed logs kept separately:
 - One mask rasterizer, `utils.geo.rasterize_mask` (moved from `pyre_outputs`, still importable there);
   `fspro_outputs._ignition_mask` uses it.
 - Unused imports removed across the package.
+- Minor audit fixes (plan 1e), each with a test: `no_spread` is judged by burn outside the ignition footprint
+  (a footprint holding non-burnable cells used to hide spread); `_flux` keeps an override of 0;
+  `transmission_batch` raises clearly when no run is ok; `raster_to_layers` checks y resolution and refuses to
+  truncate fractional values to an integer type; `block_factors` raises on a prime dimension above the target;
+  an HRRR 403 raises `PermissionError` and is no longer read as a missing hour; the FIRED path in the tests is
+  in `conftest.py` (`FB_FIRED_EVENTS`).
+- Defined once: `pyre_outputs.PAIR_KEY`, `utils/units.py` (`ACRE_M2`, `MS_TO_MPH`), `hrrr.speed_dir_to_uv`,
+  `containment._prepare_sdi`. Summaries no longer read `spread_direction`. `spread.__all__` lists the
+  transmission and episode-pool functions; `suppression` exports the containment rules.
+- Left as they are: `bp.py` uses 4046.86 m² per acre and `fspro_outputs.py` 0.404686 ha per acre; moving them to
+  the exact constant shifts reported areas in the seventh digit, so it waits on Max.
 - Not merged: `bp.aggregate_ignition_bp` (FSPro BP rasters, paired) and `pyre_outputs.aggregate_realizations`
   (run folders, streamed sums) take different inputs; a shared core is a design choice left for Max.
 
@@ -94,7 +105,7 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
    cubes and the 00c pyrome wind tables need rebuilding); ~~arrivals never reached in `paired_deltas`~~ (`d_<x>_reached` outcome column,
    2026-11-30); ~~sign of differences~~ (treated − baseline everywhere, 2026-11-30; untagged delta rasters are refused);
    ignition footprint in pyretechnics `BurnProb`; firebrand slope correction; rounding before differencing.
-3. Minor fixes found in the audit.
+3. Minor fixes found in the audit. **Done 2026-12-03.**
 4. pyretechnics upgrade test (2026.8.10 → 2026.11.20) in the existing `fb_pyre` environment, on a small
    reference case. The 2026.10.20 release corrects under-predicted spread and intensity and changes the license.
 5. Clean-up: ~~one raster writer~~, ~~one mask rasterizer~~ (2026-12-03); an engine-neutral core, one ensemble

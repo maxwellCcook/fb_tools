@@ -42,10 +42,10 @@ any CRS; they are reprojected at the function boundary.
 from pathlib import Path
 
 import numpy as np
+from ..utils.units import ACRE_M2 as _ACRE_M2
 
 # ── Module-level constants ─────────────────────────────────────────────────────
 
-_ACRE_M2 = 4046.8564224
 
 #: Default ignition footprint.  A small realistic day-1 perimeter rather than a
 #: point: it matches the vendor sample's IR-perimeter framing and skips the

@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..spread.pyre_outputs import REALIZATION_LAYERS
+from ..spread.pyre_outputs import PAIR_KEY, REALIZATION_LAYERS
 from ..utils.geo import rasterize_mask
 from ..utils.io import write_geotiff
 
@@ -702,7 +702,7 @@ def build_runs(arms, ignitions, episodes, conditions, *, base_seed, out_root, wi
 
 def assert_crn_contract(runs, n_arms):
     """Every (condition, ignition, episode) group has one seed, one episode file, and ``n_arms`` rows."""
-    g = runs.groupby(["condition_id", "ignition_id", "episode_id"])
+    g = runs.groupby(PAIR_KEY)
     agg = dict(seeds=("seed", "nunique"), eps=("episode_csv", "nunique"), n=("arm", "size"))
     if "wind_cube" in runs:
         agg["cubes"] = ("wind_cube", "nunique")

@@ -31,8 +31,8 @@ Decisions and history: ``docs/pyre_decisions.md``.
 """
 
 import numpy as np
+from ..utils.units import ACRE_M2
 
-ACRE_M2 = 4046.8564224
 
 #: ELMFIRE model-0 defaults (``elmfire_suppression.f90``), plus how this package's SDI rasters are scaled.
 ELMFIRE_MODEL0 = {
@@ -55,6 +55,14 @@ PYRE_FIRELINES = {
     "sdi_scale": 100.0,                # fb_tools SDI rasters are raw SDI x 100
     "start_h": 0.0,                    # hours after ignition before any line is built
 }
+
+
+def _prepare_sdi(sdi, scale, sdi_fill=None):
+    """Raster SDI -> ``(scaled float32 with unknown cells filled, the fill, share of cells known)``."""
+    sdi = np.asarray(sdi, dtype="float32") / float(scale)
+    known = np.isfinite(sdi)
+    fill = float(np.nanmedian(sdi)) if sdi_fill is None and known.any() else float(sdi_fill or 0.0)
+    return np.where(known, sdi, fill).astype("float32"), fill, float(known.mean())
 
 
 def sector_index(rows, cols, centroid_rc, n_sectors):
@@ -89,11 +97,7 @@ class SectorContainment:
         if p["diurnal"] is not None and len(p["diurnal"]) != 24:
             raise ValueError("diurnal must hold 24 hourly multipliers")
         self.p = p
-        sdi = np.asarray(sdi, dtype="float32") / float(p["sdi_scale"])
-        known = np.isfinite(sdi)
-        self.sdi_fill = float(np.nanmedian(sdi)) if sdi_fill is None and known.any() else float(sdi_fill or 0.0)
-        self.sdi = np.where(known, sdi, self.sdi_fill).astype("float32")
-        self.sdi_known_share = float(known.mean())
+        self.sdi, self.sdi_fill, self.sdi_known_share = _prepare_sdi(sdi, p["sdi_scale"], sdi_fill)
         self.res = float(res_m)
         self.centroid = tuple(float(v) for v in centroid_rc)
         self.target = 0.0
@@ -201,11 +205,7 @@ class PyreFirelines:
         if p["priority"] not in ("sdi", "flame_length"):
             raise ValueError("priority must be 'sdi' or 'flame_length'")
         self.p, self._ps = p, ps
-        sdi = np.asarray(sdi, dtype="float32") / float(p["sdi_scale"])
-        known = np.isfinite(sdi)
-        self.sdi_fill = float(np.nanmedian(sdi)) if sdi_fill is None and known.any() else float(sdi_fill or 0.0)
-        self.sdi = np.where(known, sdi, self.sdi_fill).astype("float32")
-        self.sdi_known_share = float(known.mean())
+        self.sdi, self.sdi_fill, self.sdi_known_share = _prepare_sdi(sdi, p["sdi_scale"], sdi_fill)
         self.res = float(res_m)
         self.rate_m_min = float(p["construction_rate_m_h"]) / 60.0
         self.log = []

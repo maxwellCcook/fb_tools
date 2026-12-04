@@ -46,6 +46,7 @@ from fb_tools.weather.nfdrs import (
     calc_live_fm_from_dead,
     kelvin_to_fahrenheit,
 )
+from fb_tools.utils.units import MS_TO_MPH
 from fb_tools.weather.fm_scenario import build_fm_timeseries
 
 # FSPro fire-season constants (April 1 – October 31)
@@ -236,7 +237,7 @@ def load_gridmet_csv(
         df["vpd_pa"] = pd.to_numeric(df["vpd"], errors="coerce") * 1000.0
     # GridMET wind: vs = daily mean wind speed (m/s); th = wind direction (°, met FROM)
     if "vs" in df.columns:
-        df["ws_mph"] = pd.to_numeric(df["vs"], errors="coerce") * 2.23694
+        df["ws_mph"] = pd.to_numeric(df["vs"], errors="coerce") * MS_TO_MPH
         df = df.drop(columns=["vs"])
     if "th" in df.columns:
         df["wd_deg"] = pd.to_numeric(df["th"], errors="coerce")

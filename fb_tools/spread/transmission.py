@@ -25,7 +25,7 @@ import numpy as np
 import pandas as pd
 
 from ..utils.io import write_geotiff
-from .pyre_outputs import assert_same_grid, one_arm, raster_grid, read_realization
+from .pyre_outputs import PAIR_KEY, assert_same_grid, one_arm, raster_grid, read_realization
 
 SHADOW_LAYER = "treatment_shadow"
 EMBER_LAYER = "ember_descent"
@@ -741,7 +741,7 @@ def lee_profile_batch(results, *, baseline, treated, bands, labels, **kwargs):
     DataFrame
         Concatenated per-pair rows.
     """
-    key = ["condition_id", "ignition_id", "episode_id"]
+    key = PAIR_KEY
     ok = results[results.status == "ok"]
     b = ok[ok.arm == baseline].set_index(key)["out_dir"]
     t = ok[ok.arm == treated].set_index(key)["out_dir"]

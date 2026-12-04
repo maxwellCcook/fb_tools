@@ -60,13 +60,13 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from ..utils.units import MS_TO_MPH as _MS_TO_MPH
 
 
 # ── Module-level constants ─────────────────────────────────────────────────────
 _DEFAULT_SPEED_BREAKS_MPH: list[float] = [5, 10, 15, 20, 25, 30]
 _DEFAULT_DIR_BREAKS_DEG: list[float] = [45, 90, 135, 180, 225, 270, 315, 360]
 _CALM_THRESHOLD_MPH: float = 2.0      # obs below this excluded from wind rose
-_MS_TO_MPH: float = 2.23694
 HRRR_AWS = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com"
 HRRR_ARCHIVE_START = pd.Timestamp("2014-07-30")   # first analysis hour on AWS
 HRRR_RELIABLE_YEAR: int = 2016                    # gap-free from here; the climatology floor
@@ -99,6 +99,12 @@ def uv_to_speed_dir(u, v, speed_units: str = "m/s"):
     speed = np.hypot(u, v) * _SPEED_FACTOR[speed_units]
     direction = (np.degrees(np.arctan2(-u, -v)) + 360.0) % 360.0
     return speed, direction
+
+
+def speed_dir_to_uv(speed, direction_from_deg):
+    """Inverse of :func:`uv_to_speed_dir`: speed and meteorological FROM direction to ``(u, v)`` in the speed's units."""
+    wd = np.radians(direction_from_deg)
+    return -speed * np.sin(wd), -speed * np.cos(wd)
 
 
 def grid_to_earth_winds(u, v, lon, lov_deg: float, latin1_deg: float, latin2_deg: "float | None" = None):

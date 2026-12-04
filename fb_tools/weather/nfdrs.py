@@ -116,6 +116,9 @@ def calc_1hr_fm(
     In the GridMET pipeline, call with ``tmmx_f`` and ``rmin`` to obtain the
     peak-fire-hour 1-hr FM analogous to RAWS-station afternoon readings.
 
+    Not the FireFamilyPlus form: see :func:`fb_tools.weather.nfdrs78.dead_fm_1_10`
+    for NFDRS78 MC1 with the state-of-weather fuel-level correction (FFP5-verified).
+
     Parameters
     ----------
     temp_f : float or array-like
@@ -148,6 +151,9 @@ def calc_10hr_fm_instantaneous(
     For time-series 10-hr FM use :func:`calc_lagged_fm` with
     ``timelag_hr=10`` instead. This function remains useful for one-off
     peak-hour estimates from a single (temp_f, rh_pct) pair.
+
+    Not the FireFamilyPlus form: see :func:`fb_tools.weather.nfdrs78.dead_fm_1_10`
+    for NFDRS78 MC10 (1.28 x EMCPRM or FFP5's weighted sticks, FFP5-verified).
 
     Parameters
     ----------
@@ -197,6 +203,9 @@ def calc_lagged_fm(
 ) -> np.ndarray:
     """
     Discrete exponential time-lag fuel moisture (NFDRS78).
+
+    For the FFP5-consistent daily NFDRS78 100-hr / 1000-hr boundary equations
+    (seven-day-lag 1000-hr) see :func:`fb_tools.weather.nfdrs78.nfdrs78_100_1000`.
 
     Implements the standard NFDRS78 dead-fuel-moisture response equation
     (Bradshaw et al. 1984, GTR INT-169 §3.4; Cohen & Deeming 1985, PSW-GTR-82),

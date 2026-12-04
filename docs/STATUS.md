@@ -55,7 +55,7 @@ History and decisions: [DEVELOPMENT.md](DEVELOPMENT.md). Install and layout: [RE
 |---|---|---|---|---|
 | `suppression/sdi.py`, `roads.py` | Suppression Difficulty Index; OSM roads | working | — | No unit tests |
 | `suppression/containment.py` | Containment rules for stepped pyretechnics runs | prototype | `test_pyre_stepped.py` | `pyre_firelines` (engine's own functions) is the supported rule; `elmfire0` is experimental and not to be extended |
-| `active_fire/` | FIRMS access, QA, event association, footprints, gridded FRP, first-detection grid, treatment summaries, plots | partial | `test_active_fire.py` | Swath access not built; remaining steps in `ACTIVE_FIRE_PLAN.md` |
+| `active_fire/` | FIRMS access, QA, event association, footprints, gridded FRP, first-detection grid, events without perimeters, daily growth, treatment summaries, plots | partial | `test_active_fire.py` | Swath access not built; remaining steps in `ACTIVE_FIRE_PLAN.md` |
 | `analysis/zonal.py` | Zonal statistics | working | — | Treatment summaries moved to the tealom package |
 | `plotting/treatments.py` | Flame-length, crown-state and SDI figures | working | — | — |
 | `utils/` | Raster masking, rasterizing, grid snapping, pyrome lookup, I/O | working | `test_mask_lcp.py` | — |

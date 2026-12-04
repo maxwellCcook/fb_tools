@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from shapely.geometry import box
 
-from fb_tools.active_fire import events, firms, footprints, grids, plot, qa, timeutil, treatments
+from fb_tools.active_fire import events, firms, footprints, grids, growth, plot, qa, timeutil, treatments
 
 KEY = "testkey123"
 BBOX = (-105.25, 37.85, -104.70, 38.30)
@@ -630,3 +630,122 @@ def test_plot_footprint_workflow_panels_and_zoom():
 
     fig, axes = plot.plot_footprint_workflow(d, extent=(0, 0, 400, 480))               # no grid: two panels, zoomed
     assert len(axes) == 2 and axes[0].get_xlim() == (0.0, 400.0)
+
+
+# ── Burn day, events without perimeters, daily growth ──────────────────────────
+
+def _cells(cols_rows_days, res=480.0):
+    """First-detection cells at (col, row) of a 480 m grid, first seen on day offsets from 2020-08-01."""
+    col, row, day = (np.array(v) for v in zip(*cols_rows_days))
+    return gpd.GeoDataFrame(
+        {"grid_id": np.arange(len(col)), "burn_day": pd.Timestamp("2020-08-01") + pd.to_timedelta(day, unit="D")},
+        geometry=[box(c * res, r * res, (c + 1) * res, (r + 1) * res) for c, r in zip(col, row)], crs="EPSG:5070")
+
+
+def test_burn_day_offset_zone_and_day_start():
+    t = pd.Series(pd.to_datetime(["2020-10-22 07:30", "2020-10-22 13:30", "2020-07-02 11:30"], utc=True))
+    # 00:30 and 06:30 at UTC-7: the night overpass belongs to the day before
+    assert list(timeutil.burn_day(t, utc_offset_h=-7)[:2]) == [pd.Timestamp("2020-10-21"), pd.Timestamp("2020-10-22")]
+    assert list(timeutil.burn_day(t, utc_offset_h=-7, day_start_h=0)[:2]) == [pd.Timestamp("2020-10-22")] * 2
+    # 11:30 UTC in July is 05:30 MDT (before the day starts) but 04:30 at a fixed UTC-7; UTC without a zone
+    assert timeutil.burn_day(t, tz="America/Denver")[2] == pd.Timestamp("2020-07-01")
+    assert timeutil.burn_day(t)[2] == pd.Timestamp("2020-07-02")
+    assert timeutil.burn_day(t, day_start_h=0).equals(timeutil.day_of(t))
+    with pytest.raises(ValueError, match="not both"):
+        timeutil.burn_day(t, tz="America/Denver", utc_offset_h=-7)
+
+
+def test_group_events_links_distance_and_gap(capsys):
+    # A: a chain of three cells on days 0, 2, 4. B: next to A's end but 10 days later. C: far away, day 1, alone.
+    c = _cells([(0, 0, 0), (1, 0, 2), (2, 0, 4), (3, 0, 14), (4, 0, 14), (50, 0, 1)])
+    c.index = list("abcdef")
+    g = growth.group_events(c, max_dist_m=500, max_gap_days=2, min_cells=2)
+    assert list(g["event_id"]) == [0, 0, 0, 2, 2, 1] and g.index.equals(c.index)        # ids by first day
+    assert list(g["n_cells"]) == [3, 3, 3, 2, 2, 1] and list(g["small_event"]) == [False] * 5 + [True]
+    assert "event_id" not in c and "3 event(s)" in capsys.readouterr().out               # input untouched
+
+    assert growth.group_events(c, max_dist_m=500, max_gap_days=1)["event_id"].nunique() == 5      # the chain breaks
+    assert growth.group_events(c, max_dist_m=500, max_gap_days=10)["event_id"].nunique() == 2     # B joins A
+    assert growth.group_events(c, max_dist_m=479, max_gap_days=10)["event_id"].nunique() == 6     # nothing in reach
+    assert growth.group_events(c, max_dist_m=480, max_gap_days=0)["event_id"].nunique() == 5      # same day only: B
+    assert growth.group_events(c, max_dist_m=30_000, max_gap_days=10)["event_id"].nunique() == 1
+    assert not growth.group_events(c, max_dist_m=500, max_gap_days=2, min_cells=1)["small_event"].any()
+    d = growth.group_events(c)                                                           # defaults: 5 km, 7 d, 6 cells
+    assert list(d["event_id"]) == [0, 0, 0, 2, 2, 1] and d["small_event"].all()
+
+    assert len(growth.group_events(c.iloc[:0], max_dist_m=500, max_gap_days=2)) == 0
+    with pytest.raises(ValueError, match="projected"):
+        growth.group_events(c.to_crs(4326), max_dist_m=500, max_gap_days=2)
+    with pytest.raises(ValueError, match="max_dist_m"):
+        growth.group_events(c, max_dist_m=0, max_gap_days=2)
+
+
+def test_group_events_detections_bridge_a_pause_not_a_reburn():
+    # cell 0 burns on day 0, its neighbour cell 1 on day 10, and cell 2 beside cell 0 only on day 400
+    c = _cells([(0, 0, 0), (1, 0, 10), (0, 1, 400)])
+    kw = dict(max_dist_m=500, max_gap_days=3)
+    assert growth.group_events(c, **kw)["event_id"].nunique() == 3
+
+    day = lambda *d: pd.Timestamp("2020-08-01") + pd.to_timedelta(list(d), unit="D")
+    det = pd.DataFrame({"grid_id": [0, 0, 0, 0, 99], "burn_day": day(3, 6, 9, 400, 1)})   # cell 99 is not in cells
+    g = growth.group_events(c, det, **kw)
+    assert list(g["event_id"]) == [0, 0, 1]             # cell 0 kept burning: one event; the day-400 reburn is new
+    assert list(growth.group_events(c, detections=det.iloc[:2], **kw)["event_id"]) == [0, 1, 2]   # day 6 -> 10 > 3
+
+
+def test_cell_detections_lists_every_overlap():
+    grid = _two_cells()
+    d = _det5070([(240, 240), (480, 240), (240, 240)], [0, 100, 5000], sat=["A", "B", "A"])
+    rec = grids.cell_detections(footprints.footprint_boxes(d), grid)
+    assert list(rec.columns) == ["grid_id", "acq_datetime", "satellite"]
+    assert list(rec["grid_id"]) == [0, 0, 0, 1] and list(rec["satellite"]) == ["A", "B", "A", "B"]
+    assert rec["acq_datetime"].iloc[2] == T0 + pd.Timedelta(minutes=5000)
+    assert list(grids.cell_detections(footprints.footprint_boxes(d), grid.iloc[[1]])["grid_id"]) == [1]
+
+
+def test_merge_events_by_perimeter(capsys):
+    # events 0 and 1 sit in perimeter "P" (event 1 with 2 of its 3 cells), event 2 is outside every perimeter
+    c = _cells([(0, 0, 0), (1, 0, 0), (5, 0, 20), (6, 0, 20), (30, 0, 20), (60, 0, 5)])
+    c["event_id"] = [0, 0, 1, 1, 1, 2]
+    per = gpd.GeoDataFrame({"name": ["P", "Q"], "start": ["2020-08-01", "2021-08-01"], "end": ["2020-08-25", "2021-08-25"]},
+                           geometry=[box(0, 0, 7 * 480, 480), box(0, 0, 7 * 480, 480)], crs="EPSG:5070").to_crs(4326)
+    m = growth.merge_events_by_perimeter(c, per, id_col="name", start_col="start", end_col="end", min_cells=6)
+    assert list(m["event_id"]) == [0, 0, 0, 0, 0, 2] and list(m["n_cells"]) == [5] * 5 + [1]
+    assert list(m["perimeter_id"].fillna("")) == ["P"] * 5 + [""] and list(m["small_event"]) == [True] * 6
+    assert "3 -> 2 event(s)" in capsys.readouterr().out and list(c["event_id"]) == [0, 0, 1, 1, 1, 2]
+
+    kw = dict(id_col="name", start_col="start", end_col="end")
+    assert not growth.merge_events_by_perimeter(c, per, min_cells=5, **kw)["small_event"].iloc[0]
+    assert growth.merge_events_by_perimeter(c, per, min_fraction=0.7, **kw)["event_id"].nunique() == 3   # 2/3 < 0.7
+    late = per.assign(end=["2020-08-10", "2021-08-25"])                                 # event 1 burns after P ends
+    assert growth.merge_events_by_perimeter(c, late, **kw)["event_id"].nunique() == 3
+    assert growth.merge_events_by_perimeter(c, late, pad_after_days=11, **kw)["event_id"].nunique() == 2
+    assert growth.merge_events_by_perimeter(c, per.iloc[[1]], **kw)["perimeter_id"].isna().all()         # wrong year
+    assert growth.merge_events_by_perimeter(c, per.iloc[[0]])["event_id"].nunique() == 2                 # space only
+
+
+def test_daily_growth_and_event_table():
+    c = _cells([(0, 0, 0), (1, 0, 0), (2, 0, 1), (2, 1, 1), (2, 2, 1), (3, 0, 4), (40, 0, 2)])
+    c["frp_max"] = [1.0, 3.0, 2.0, 4.0, 6.0, 5.0, np.nan]
+    g = growth.group_events(c, max_dist_m=700, max_gap_days=3, min_cells=2)
+    days = growth.daily_growth(g, frp_cols=("frp_max", "frp_csum"))                     # frp_csum absent: skipped
+    cell_ha = 480 * 480 / 1e4
+
+    a = days[days["event_id"] == 0]
+    assert list(a["new_cells"]) == [2, 3, 1] and list(a["day_index"]) == [0, 1, 4]      # no row for days 2 and 3
+    assert a["growth_ha"].tolist() == pytest.approx([2 * cell_ha, 3 * cell_ha, cell_ha])
+    assert a["cum_ha"].tolist() == pytest.approx([2 * cell_ha, 5 * cell_ha, 6 * cell_ha])
+    assert a["growth_ac"].iloc[0] == pytest.approx(2 * 480 * 480 / 4046.8564224)
+    assert (a.geometry.iloc[1].x, a.geometry.iloc[1].y) == pytest.approx((2.5 * 480, 1.5 * 480))
+    assert list(a["frp_max_max"]) == [3.0, 6.0, 5.0] and list(a["frp_max_mean"]) == [2.0, 4.0, 5.0]
+    assert a["frp_max_p90"].iloc[1] == pytest.approx(5.6) and "frp_csum_max" not in days
+    assert days.crs == c.crs and days["lon"].between(-97, -95).all() and not a["small_event"].any()
+
+    ev = growth.summarize_events(days)
+    assert list(ev["event_id"]) == [0, 1] and list(ev["n_cells"]) == [6, 1]             # largest first
+    e = ev.iloc[0]
+    assert (e["start"], e["end"], e["max_day"]) == tuple(pd.Timestamp(f"2020-08-0{d}") for d in (1, 5, 2))
+    assert (e["duration_days"], e["growth_days"]) == (5, 3)
+    assert e["total_ha"] == pytest.approx(6 * cell_ha) and e["max_day_ha"] == pytest.approx(3 * cell_ha)
+    assert e["max_day_lon"] == a["lon"].iloc[1] and bool(ev["small_event"].iloc[1])
+    assert np.isnan(days[days["event_id"] == 1]["frp_max_max"].iloc[0])

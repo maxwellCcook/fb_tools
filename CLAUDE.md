@@ -46,7 +46,7 @@ suppression/
   roads.py     — fetch_osm_roads() via osmnx
   sdi.py       — calculate_sdi(), calculate_delta_sdi()
   containment.py — containment rules for stepped pyre runs (PyreFirelines; SectorContainment experimental)
-active_fire/   — FIRMS access, QA, events, footprints, grids, treatments, plots
+active_fire/   — FIRMS access, QA, events, footprints, grids, growth (events without perimeters, daily growth), treatments, plots
 utils/
   geo.py       — mask_raster, rasterize, rasterize_mask, clip_raster_inplace, lookup_pyrome, snapped_grid, is_valid_geom
   io.py        — list_files(), raster_write_kwargs(), write_geotiff()

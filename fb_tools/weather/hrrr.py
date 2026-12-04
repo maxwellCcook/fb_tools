@@ -31,7 +31,9 @@ most useful for multi-fire probabilistic FSPro/FSim climatology.
 most bins will be zero — this is expected, not a bug.
 
 HRRR archive on AWS (``s3://noaa-hrrr-bdp-pds/``) starts 2014-07-30
-(``HRRR_ARCHIVE_START``) but is gappy before 2016 (``HRRR_RELIABLE_YEAR``);
+(``HRRR_ARCHIVE_START``; HRRR became operational 2014-09-30). ``HRRR_RELIABLE_YEAR``
+(2016) is the climatology floor. Missing hours are not confined to the early years: of
+7,849 hours checked on 2026-12-03, 147 analysis files were absent, 99 of them in 2016;
 the fire-point climatology filters to 2016+, the episode grid fetch only
 refuses pre-archive dates. Files are fetched by HTTP byte range (``requests``
 + ``cfgrib``; no herbie) into one cache, ``default_hrrr_cache()``.
@@ -220,7 +222,9 @@ def fetch_hrrr_winds_at_fires(
         Consecutive days to sample per fire (ignition day + n_days-1
         following days). Default 2 captures ignition and early spread.
     date_col : str
-        Column name for ignition date in ``fod_gdf``.
+        Column name for ignition date in ``fod_gdf``. For FPA-FOD build it with
+        :func:`fb_tools.spread.episodes.fod_discovery_dates` (year + day-of-year): the
+        ``DISCOVERY_DATE`` text is one day early for most records.
     pyrome_col : str
         Column name for pyrome identifier in ``fod_gdf``.
     cache_dir : Path or str, optional
@@ -1053,15 +1057,7 @@ def hrrr_url(dt, product: str = "wrfsfcf00") -> str:
 
 def _uv10_byte_ranges(idx_text: str) -> list[tuple[int, int | None]]:
     """``(start, end)`` byte ranges of the UGRD/VGRD 10 m messages in a ``.idx``; ``end`` is None for a last message."""
-    recs = [l.split(":") for l in idx_text.strip().splitlines() if l.strip()]
-    starts = [int(r[1]) for r in recs]
-    out = []
-    for i, r in enumerate(recs):
-        if r[3] in ("UGRD", "VGRD") and r[4] == "10 m above ground":
-            out.append((starts[i], starts[i + 1] - 1 if i + 1 < len(starts) else None))
-    if len(out) != 2:
-        raise ValueError(f"Expected UGRD and VGRD at 10 m in the index; found {len(out)} messages")
-    return out
+    return _field_byte_ranges(idx_text, HRRR_FIELDS["uv10"])
 
 
 def _get_retry(url, *, attempts: int = 4, wait_s: float = 2.0, **kwargs):
@@ -1105,27 +1101,7 @@ def hrrr_uv10(dt, cache_dir=None, *, timeout: int = 60) -> dict:
     PermissionError
         The archive refused the request (HTTP 403) — never read as a missing hour.
     """
-    dt = pd.Timestamp(dt)
-    cache_dir = Path(cache_dir) if cache_dir is not None else default_hrrr_cache()
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    fp = cache_dir / f"hrrr.{dt:%Y%m%d}.t{dt:%H}z.uv10.grib2"
-    if not fp.exists():
-        url = hrrr_url(dt)
-        r = _get_retry(url + ".idx", timeout=timeout)
-        if r.status_code == 404:
-            raise FileNotFoundError(f"No HRRR analysis for {dt}: {url}")
-        if r.status_code == 403:
-            raise PermissionError(f"HRRR archive refused the request for {dt} (HTTP 403): {url}")
-        r.raise_for_status()
-        buf = b""
-        for a, b in _uv10_byte_ranges(r.text):
-            g = _get_retry(url, headers={"Range": f"bytes={a}-{'' if b is None else b}"}, timeout=timeout)
-            g.raise_for_status()
-            buf += g.content
-        tmp = fp.with_suffix(".part")
-        tmp.write_bytes(buf)
-        tmp.replace(fp)
-    return _read_uv10_grib(fp)
+    return _read_uv10_grib(hrrr_field_file(dt, "uv10", 0, cache_dir, timeout=timeout))
 
 
 def _read_uv10_grib(fp) -> dict:
@@ -1218,3 +1194,304 @@ def fetch_hrrr_wind_grid(times, bounds_lonlat, cache_dir=None, *, n_threads: int
         print(f"[fetch_hrrr_wind_grid] {len(times)} h, {lat[sl].shape[0]}x{lat[sl].shape[1]} cells, "
               f"{len(missing)} missing hour(s) interpolated")
     return {"u": u, "v": v, "lat": lat[sl], "lon": lon[sl], "times": times, "missing": missing}
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Point sampling: any fields, any points, any UTC valid hours
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# field name -> (GRIB variable, level) as written in the .idx; "uv10" is the U/V pair, kept in one file
+HRRR_FIELDS = {"uv10": (("UGRD", "10 m above ground"), ("VGRD", "10 m above ground")),
+               "gust": (("GUST", "surface"),)}
+
+
+def _field_byte_ranges(idx_text: str, messages) -> list[tuple[int, int | None]]:
+    """Byte ranges of the ``(variable, level)`` messages in a ``.idx``, in index order; raises unless each is found once."""
+    recs = [l.split(":") for l in idx_text.strip().splitlines() if l.strip()]
+    starts = [int(r[1]) for r in recs]
+    out = [(starts[i], starts[i + 1] - 1 if i + 1 < len(starts) else None)
+           for i, r in enumerate(recs) if (r[3], r[4]) in messages]
+    if len(out) != len(messages):
+        raise ValueError(f"Expected {len(messages)} message(s) {messages} in the index; found {len(out)}")
+    return out
+
+
+def hrrr_field_file(valid_time, field: str = "uv10", fxx: int = 0, cache_dir=None, *, timeout: int = 60) -> Path:
+    """
+    Download (or find in the cache) the GRIB2 subset holding one HRRR field at one valid hour.
+
+    Parameters
+    ----------
+    valid_time : datetime-like
+        Valid hour, UTC. The file read is the run started ``fxx`` hours earlier.
+    field : str
+        A key of :data:`HRRR_FIELDS` (``"uv10"``: 10 m U and V; ``"gust"``: surface gust potential).
+    fxx : int
+        Forecast hour: 0 = analysis, 1 = one-hour forecast, ...
+    cache_dir : Path, optional
+        Default :func:`default_hrrr_cache`. Analysis U/V keeps the name :func:`hrrr_uv10` uses, so the
+        two share files.
+
+    Returns
+    -------
+    Path of the cached file.
+
+    Raises
+    ------
+    FileNotFoundError (HTTP 404, hour not in the archive) or PermissionError (HTTP 403).
+    """
+    valid_time = pd.Timestamp(valid_time)
+    valid_time = valid_time.tz_convert("UTC").tz_localize(None) if valid_time.tzinfo else valid_time
+    run = valid_time - pd.Timedelta(hours=fxx)
+    cache_dir = Path(cache_dir) if cache_dir is not None else default_hrrr_cache()
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    tag = field if fxx == 0 else f"f{fxx:02d}.{field}"
+    fp = cache_dir / f"hrrr.{run:%Y%m%d}.t{run:%H}z.{tag}.grib2"
+    if fp.exists():
+        return fp
+    url = hrrr_url(run, f"wrfsfcf{fxx:02d}")
+    r = _get_retry(url + ".idx", timeout=timeout)
+    if r.status_code == 404:
+        raise FileNotFoundError(f"No HRRR f{fxx:02d} file valid {valid_time}: {url}")
+    if r.status_code == 403:
+        raise PermissionError(f"HRRR archive refused the request for {valid_time} (HTTP 403): {url}")
+    r.raise_for_status()
+    buf = b""
+    for a, b in _field_byte_ranges(r.text, HRRR_FIELDS[field]):
+        g = _get_retry(url, headers={"Range": f"bytes={a}-{'' if b is None else b}"}, timeout=timeout)
+        g.raise_for_status()
+        buf += g.content
+    tmp = fp.with_suffix(".part")
+    tmp.write_bytes(buf)
+    tmp.replace(fp)
+    return fp
+
+
+def _read_scalar_grib(fp) -> dict:
+    """The single field of a one-message GRIB subset, with its grid."""
+    import xarray as xr
+    ds = xr.open_dataset(fp, engine="cfgrib", backend_kwargs={"indexpath": ""})
+    try:
+        (name,) = list(ds.data_vars)
+        return {"values": np.asarray(ds[name].values, dtype="float32"),
+                "lat": np.asarray(ds["latitude"].values, dtype="float64"),
+                "lon": np.asarray(ds["longitude"].values, dtype="float64")}
+    finally:
+        ds.close()
+
+
+def hrrr_fields(valid_time, fields=("uv10", "gust"), fxx: int = 0, cache_dir=None) -> dict:
+    """
+    HRRR fields on the native grid at one valid hour.
+
+    Returns ``lat``, ``lon`` (as stored, 0-360) and, per requested field, ``u`` and ``v`` (``"uv10"``;
+    m/s, earth-relative) or the field's own name (``"gust"``, m/s).
+    """
+    out = {}
+    for f in fields:
+        fp = hrrr_field_file(valid_time, f, fxx, cache_dir)
+        g = _read_uv10_grib(fp) if f == "uv10" else _read_scalar_grib(fp)
+        out.setdefault("lat", g["lat"]); out.setdefault("lon", g["lon"])
+        if f == "uv10":
+            out["u"], out["v"] = g["u"], g["v"]
+        else:
+            out[f] = g["values"]
+    return out
+
+
+def _unit_xyz(lat, lon) -> np.ndarray:
+    """Points on the unit sphere, so nearest-neighbour search is by true distance (degrees are not)."""
+    la, lo = np.radians(np.asarray(lat, dtype="float64")).ravel(), np.radians(np.asarray(lon, dtype="float64")).ravel()
+    return np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
+
+
+_SAMPLE_COLUMNS = {"uv10": ("u10_ms", "v10_ms"), "gust": ("gust_ms",)}
+
+
+def sample_hrrr_at_points(points, times, *, fields=("uv10", "gust"), fxx: int = 0, fill_fxx: "int | None" = None,
+                          id_col: str = "id", lon_col: str = "lon", lat_col: str = "lat",
+                          time_col: str = "valid_time_utc", cache_dir=None, keep_grib: bool = True,
+                          checkpoint_dir=None, n_threads: int = 4, verbose: bool = True) -> pd.DataFrame:
+    """
+    Hourly HRRR values at arbitrary points and UTC valid hours (nearest native cell).
+
+    Parameters
+    ----------
+    points : DataFrame
+        One row per point: ``id_col``, ``lon_col``, ``lat_col`` (WGS 84 degrees, lon -180..180).
+    times : DatetimeIndex or DataFrame
+        A DatetimeIndex samples every point at every hour. A DataFrame of (``id_col``, ``time_col``)
+        pairs samples each point at its own hours only. Times are UTC valid hours (naive or UTC-aware,
+        on the hour). Hours before :data:`HRRR_ARCHIVE_START` are returned empty, not requested.
+    fields : sequence of str
+        Keys of :data:`HRRR_FIELDS`.
+    fxx : int
+        Forecast hour read for every valid hour (0 = analysis).
+    fill_fxx : int, optional
+        Forecast hour read instead when the ``fxx`` file is not in the archive; the row's ``fxx``
+        column says which one supplied it.
+    cache_dir : Path, optional
+        GRIB subset cache; default :func:`default_hrrr_cache`.
+    keep_grib : bool
+        False deletes each subset after reading (a file already in the cache is never deleted);
+        use with ``checkpoint_dir`` so the values are kept. A full CONUS message is downloaded per field and hour whatever the
+        number of points (U/V 2.4 MB, gust about 1.2 MB), so cost scales with distinct hours.
+    checkpoint_dir : Path, optional
+        If given, each UTC month's rows are written to ``hrrr_points_YYYYMM.parquet`` there as it
+        completes, and months already present are read back instead of fetched (resume).
+    n_threads : int
+        Concurrent downloads; decoding is serial.
+
+    Returns
+    -------
+    DataFrame
+        ``id_col``, ``time_col`` (UTC-aware), one column per field component (``u10_ms``, ``v10_ms``,
+        ``gust_ms``), ``wind10m_ms`` and ``wind_dir_deg`` (meteorological FROM) when ``"uv10"`` is
+        requested, ``fxx`` (forecast hour that supplied the row; <NA> where the hour is missing, with
+        NaN values), ``grid_km`` (distance from the point to the cell centre used).
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from scipy.spatial import cKDTree
+
+    pts = points[[id_col, lon_col, lat_col]].drop_duplicates(id_col).reset_index(drop=True)
+    if isinstance(times, pd.DataFrame):
+        req = times[[id_col, time_col]].copy()
+    else:
+        t = pd.DatetimeIndex(times)
+        req = pd.DataFrame({id_col: np.repeat(pts[id_col].to_numpy(), len(t)), time_col: np.tile(t, len(pts))})
+    tt = pd.to_datetime(req[time_col], utc=True)
+    if (tt != tt.dt.floor("h")).any():
+        raise ValueError("times must be on the hour (HRRR valid hours)")
+    req[time_col] = tt
+    req = req.drop_duplicates().merge(pts.reset_index().rename(columns={"index": "_p"})[[id_col, "_p"]], on=id_col, how="left")
+    if req["_p"].isna().any():
+        raise ValueError(f"{int(req['_p'].isna().sum())} requested rows name a point that is not in `points`")
+    req["_p"] = req["_p"].astype(int)
+    value_cols = [c for f in fields for c in _SAMPLE_COLUMNS[f]]
+    start_utc = HRRR_ARCHIVE_START.tz_localize("UTC")
+    checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir is not None else None
+    if checkpoint_dir is not None:
+        checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    state = {"tree_shape": None, "idx": None, "km": None}
+
+    def download(vt):
+        """Files of one valid hour: (fxx used, {field: path}) or (None, {}) when neither forecast hour exists."""
+        for fx in [fxx] + ([fill_fxx] if fill_fxx is not None else []):
+            try:
+                return vt, fx, {f: hrrr_field_file(vt, f, fx, cache_dir) for f in fields}
+            except FileNotFoundError:
+                continue
+        return vt, None, {}
+
+    def nearest(g):
+        if state["tree_shape"] != g["lat"].shape:                  # the grid is fixed; built once
+            d, i = cKDTree(_unit_xyz(g["lat"], g["lon"])).query(_unit_xyz(pts[lat_col], pts[lon_col]))
+            state.update(tree_shape=g["lat"].shape, idx=i, km=2 * np.arcsin(np.clip(d / 2, 0, 1)) * 6371.0)
+        return state["idx"]
+
+    def one_month(part):
+        hours = sorted(h for h in part[time_col].unique() if h >= start_utc)
+        cache = Path(cache_dir) if cache_dir is not None else default_hrrr_cache()
+        had = set(cache.glob("*.grib2")) if not keep_grib and cache.exists() else set()
+        vals = {}
+        with ThreadPoolExecutor(max(1, n_threads)) as ex:
+            for vt, fx, files in ex.map(download, hours):
+                if fx is None:
+                    continue
+                row = {}
+                for f, fp in files.items():
+                    g = _read_uv10_grib(fp) if f == "uv10" else _read_scalar_grib(fp)
+                    i = nearest(g)
+                    if f == "uv10":
+                        row["u10_ms"], row["v10_ms"] = g["u"].ravel()[i], g["v"].ravel()[i]
+                    else:
+                        row[_SAMPLE_COLUMNS[f][0]] = g["values"].ravel()[i]
+                    if not keep_grib and fp not in had:
+                        fp.unlink()
+                vals[vt] = (fx, row)
+        out = part.copy()
+        for c in value_cols:
+            out[c] = np.nan
+        out["fxx"] = pd.array([pd.NA] * len(out), dtype="Int64")
+        for vt, sub in out.groupby(time_col).groups.items():
+            if vt in vals:
+                fx, row = vals[vt]
+                p = out.loc[sub, "_p"].to_numpy()
+                for c in value_cols:
+                    out.loc[sub, c] = row[c][p]
+                out.loc[sub, "fxx"] = fx
+        out["grid_km"] = state["km"][out["_p"].to_numpy()] if state["km"] is not None else np.nan
+        if "uv10" in fields:
+            out["wind10m_ms"], out["wind_dir_deg"] = uv_to_speed_dir(out["u10_ms"], out["v10_ms"])
+        return out.drop(columns="_p"), len(hours), len(vals)
+
+    parts, n_hours, n_got = [], 0, 0
+    month = req[time_col].dt.strftime("%Y%m")
+    for ym, part in req.groupby(month, sort=True):
+        fp = checkpoint_dir / f"hrrr_points_{ym}.parquet" if checkpoint_dir is not None else None
+        if fp is not None and fp.exists():
+            parts.append(pd.read_parquet(fp))
+            continue
+        out, nh, ng = one_month(part)
+        n_hours, n_got = n_hours + nh, n_got + ng
+        if fp is not None:
+            tmp = fp.with_suffix(".part"); out.to_parquet(tmp, index=False); tmp.replace(fp)
+        if verbose:
+            print(f"  [sample_hrrr_at_points] {ym}: {ng} of {nh} hour(s) read, {len(out):,} point-hours", flush=True)
+        parts.append(out)
+    res = pd.concat(parts, ignore_index=True) if parts else req.drop(columns="_p")
+    if verbose:
+        filled = int((res["fxx"] == fill_fxx).sum()) if fill_fxx is not None else 0
+        print(f"[sample_hrrr_at_points] {len(res):,} point-hours at {len(pts):,} points; fetched {n_got} of {n_hours} "
+              f"hour(s) this call; {int(res['fxx'].isna().sum()):,} point-hours empty, {filled:,} from f{fill_fxx or 0:02d}")
+    return res.sort_values([id_col, time_col]).reset_index(drop=True)
+
+
+def summarise_wind_windows(hourly, windows, *, id_col: str = "id", time_col: str = "valid_time_utc",
+                           start_col: str = "start_utc", end_col: str = "end_utc", speed_col: str = "wind10m_ms",
+                           dir_col: str = "wind_dir_deg", gust_col: "str | None" = "gust_ms",
+                           prefix: str = "") -> pd.DataFrame:
+    """
+    Summarise hourly wind at points over one time window per row.
+
+    Parameters
+    ----------
+    hourly : DataFrame
+        ``id_col``, ``time_col``, ``speed_col``, ``dir_col`` (meteorological FROM) and optionally
+        ``gust_col``; e.g. :func:`sample_hrrr_at_points` output, in any speed unit or height.
+    windows : DataFrame
+        ``id_col``, ``start_col``, ``end_col``; hourly stamps from start to end, both included, are used.
+    prefix : str
+        Prepended to the output column names.
+
+    Returns
+    -------
+    DataFrame indexed like ``windows``: ``wind_max``, ``wind_mean``, ``gust_max`` (if ``gust_col``),
+    ``wind_dir_deg`` (direction of the mean wind vector, so strong hours weigh more; NaN if the vector
+    is zero), ``hours`` (stamps with a wind value). Units follow the inputs. Missing hours are skipped.
+    """
+    h = hourly.dropna(subset=[speed_col]).copy()
+    h[time_col] = pd.to_datetime(h[time_col], utc=True)
+    by_id = {k: g.sort_values(time_col) for k, g in h.groupby(id_col)}
+    start, end = pd.to_datetime(windows[start_col], utc=True), pd.to_datetime(windows[end_col], utc=True)
+    cols = ["wind_max", "wind_mean"] + (["gust_max"] if gust_col else []) + ["wind_dir_deg", "hours"]
+    out = np.full((len(windows), len(cols)), np.nan)
+    out[:, -1] = 0
+    for k, (pid, a, b) in enumerate(zip(windows[id_col].to_numpy(), start, end)):
+        g = by_id.get(pid)
+        if g is None:
+            continue
+        t = g[time_col]
+        w = g[(t >= a) & (t <= b)]
+        if w.empty:
+            continue
+        ws = w[speed_col].to_numpy(dtype="float64")
+        u, v = speed_dir_to_uv(ws, w[dir_col].to_numpy(dtype="float64"))
+        um, vm = u.mean(), v.mean()
+        wd = uv_to_speed_dir(um, vm)[1] if np.hypot(um, vm) > 1e-9 else np.nan
+        row = [ws.max(), ws.mean()] + ([np.nanmax(w[gust_col].to_numpy(dtype="float64")) if w[gust_col].notna().any() else np.nan]
+                                       if gust_col else []) + [wd, len(ws)]
+        out[k] = row
+    res = pd.DataFrame(out, index=windows.index, columns=[prefix + c for c in cols])
+    res[prefix + "hours"] = res[prefix + "hours"].astype(int)
+    return res

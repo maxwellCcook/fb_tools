@@ -13,7 +13,95 @@ wrapper.  Model-specific logic lives in the individual model modules.
 """
 
 import subprocess
+from datetime import datetime
 from pathlib import Path
+
+
+# Keys that must accompany GRIDDED_WINDS_DIURNAL = "Yes".
+_DIURNAL_KEYS = (
+    "GRIDDED_WINDS_DIURNAL_DATETIME",
+    "GRIDDED_WINDS_DIURNAL_UTC_OFFSET",
+    "GRIDDED_WINDS_DIURNAL_AIRTEMP",
+    "GRIDDED_WINDS_DIURNAL_CLOUDCOVER",
+    "GRIDDED_WINDS_DIURNAL_LONGITUDE",
+)
+
+
+def _is_yes(value) -> bool:
+    """True only for the string ``"Yes"`` (case-insensitive); None/NaN/"No" are off."""
+    return isinstance(value, str) and value.strip().lower() == "yes"
+
+
+def _is_missing(value) -> bool:
+    return value is None or (isinstance(value, float) and value != value) or value == ""
+
+
+def gridded_winds_block(params) -> str:
+    """
+    FlamMap input-file lines for the built-in WindNinja gridded winds.
+
+    Returns ``""`` unless ``params["GRIDDED_WINDS_GENERATE"] == "Yes"``.  With
+    gridded winds on it writes ``GRIDDED_WINDS_GENERATE`` and
+    ``GRIDDED_WINDS_RESOLUTION`` exactly as before; with
+    ``GRIDDED_WINDS_DIURNAL == "Yes"`` it adds the diurnal slope-wind block.
+
+    Diurnal keys (all required when diurnal is on):
+
+    - ``GRIDDED_WINDS_DIURNAL_DATETIME`` — local standard date and time of the
+      scenario (``datetime``, ``pandas.Timestamp`` or an ISO string such as
+      ``"2020-07-15 14:00"``).  The sun angle, and so upslope vs downslope
+      flow, comes from this.
+    - ``GRIDDED_WINDS_DIURNAL_UTC_OFFSET`` — hours from UTC (``-7`` for MST).
+    - ``GRIDDED_WINDS_DIURNAL_AIRTEMP`` — air temperature (deg F).
+    - ``GRIDDED_WINDS_DIURNAL_CLOUDCOVER`` — cloud cover (percent).
+    - ``GRIDDED_WINDS_DIURNAL_LONGITUDE`` — longitude of the landscape
+      (decimal degrees, west negative).
+
+    Notes
+    -----
+    ``GRIDDED_WINDS_DIURNAL_TIME`` is written as **second minute hour offset**
+    and ``GRIDDED_WINDS_DIURNAL_DATE`` as **month day year**.  The time order
+    was established by test on TestFlamMap.exe (2026-12-01, "FlamMap-Inputs-
+    File-Version-1" header): ``0 0 14 -7`` gives afternoon upslope flow, while
+    ``14 0 0 -7`` is read as midnight and drains downslope.  The value formats
+    are not documented in the binary, so the keys here take a datetime rather
+    than raw tokens.
+
+    Gridded winds change the wind every cell receives: in the same test a
+    14 mph input gave a field averaging 11 mph.  Choose the input speed for
+    WindNinja; do not reuse a fixed-wind scenario speed unchanged.
+    """
+    if not _is_yes(params.get("GRIDDED_WINDS_GENERATE")):
+        if _is_yes(params.get("GRIDDED_WINDS_DIURNAL")):
+            raise ValueError("GRIDDED_WINDS_DIURNAL is 'Yes' but GRIDDED_WINDS_GENERATE is not: "
+                             "diurnal slope winds are part of the gridded-wind run.")
+        return ""
+    lines = ["GRIDDED_WINDS_GENERATE: Yes",
+             f"GRIDDED_WINDS_RESOLUTION: {params['GRIDDED_WINDS_RESOLUTION']}"]
+    if _is_yes(params.get("GRIDDED_WINDS_DIURNAL")):
+        missing = [k for k in _DIURNAL_KEYS if _is_missing(params.get(k))]
+        if missing:
+            raise ValueError(f"GRIDDED_WINDS_DIURNAL is 'Yes' but these keys are missing: {missing}")
+        when = params["GRIDDED_WINDS_DIURNAL_DATETIME"]
+        if isinstance(when, str):
+            when = datetime.fromisoformat(when)
+        offset = float(params["GRIDDED_WINDS_DIURNAL_UTC_OFFSET"])
+        offset = int(offset) if offset == int(offset) else offset
+        cloud = float(params["GRIDDED_WINDS_DIURNAL_CLOUDCOVER"])
+        if not 0 <= cloud <= 100:
+            raise ValueError(f"GRIDDED_WINDS_DIURNAL_CLOUDCOVER must be 0-100 percent, got {cloud}")
+        lon = float(params["GRIDDED_WINDS_DIURNAL_LONGITUDE"])
+        if not -180 <= lon <= 180:
+            raise ValueError(f"GRIDDED_WINDS_DIURNAL_LONGITUDE must be decimal degrees, got {lon}")
+        lines += [
+            "GRIDDED_WINDS_DIURNAL: Yes",
+            f"GRIDDED_WINDS_DIURNAL_DATE: {when.month} {when.day} {when.year}",
+            f"GRIDDED_WINDS_DIURNAL_TIME: {when.second} {when.minute} {when.hour} {offset}",
+            f"GRIDDED_WINDS_DIURNAL_AIRTEMP: {params['GRIDDED_WINDS_DIURNAL_AIRTEMP']}",
+            f"GRIDDED_WINDS_DIURNAL_CLOUDCOVER: {params['GRIDDED_WINDS_DIURNAL_CLOUDCOVER']}",
+            f"GRIDDED_WINDS_DIURNAL_LONGITUDE: {lon:.4f}",
+        ]
+    return "\n".join(lines) + "\n"
 
 
 def run_cli(exe_path, command_file, output_dir, extra_args=None):
@@ -86,7 +174,8 @@ def _write_shortterm_inputs(f, params, n_process=1, extra_keys=None):
         Scenario parameters.  Required keys: ``FM_1hr``, ``FM_10hr``,
         ``FM_100hr``, ``FM_herb``, ``FM_woody``, ``CROWN_FIRE_METHOD``,
         ``WIND_SPEED``, ``WIND_DIRECTION``.
-        Optional: ``GRIDDED_WINDS_GENERATE``, ``GRIDDED_WINDS_RESOLUTION``.
+        Optional: ``GRIDDED_WINDS_GENERATE``, ``GRIDDED_WINDS_RESOLUTION``, and the
+        diurnal keys of :func:`gridded_winds_block`.
     n_process : int
         Number of processor threads (default ``1``).
     extra_keys : dict, optional
@@ -105,9 +194,7 @@ def _write_shortterm_inputs(f, params, n_process=1, extra_keys=None):
     f.write(f"WIND_SPEED: {params['WIND_SPEED']}\n")
     f.write(f"WIND_DIRECTION: {params['WIND_DIRECTION']}\n")
 
-    if params.get("GRIDDED_WINDS_GENERATE") == "Yes":
-        f.write("GRIDDED_WINDS_GENERATE: Yes\n")
-        f.write(f"GRIDDED_WINDS_RESOLUTION: {params['GRIDDED_WINDS_RESOLUTION']}\n")
+    f.write(gridded_winds_block(params))
 
     if extra_keys:
         for key, value in extra_keys.items():

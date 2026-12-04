@@ -106,6 +106,11 @@ def test_sample_checkpoint_resumes_without_fetching(fake, tmp_path):
     r2 = hrrr.sample_hrrr_at_points(PTS, t, checkpoint_dir=tmp_path / "ck", verbose=False)
     assert not fake["calls"]
     pd.testing.assert_frame_equal(r1, r2)
+    r3 = hrrr.sample_hrrr_at_points(PTS.iloc[:1], t[:1], checkpoint_dir=tmp_path / "ck", verbose=False)   # a subset is served too
+    assert not fake["calls"] and len(r3) == 1 and r3.u10_ms.iloc[0] == 22.0
+    more = pd.date_range("2020-08-31 20:00", periods=6, freq="h")       # August file lacks 20:00 and 21:00: fetched again
+    r4 = hrrr.sample_hrrr_at_points(PTS, more, checkpoint_dir=tmp_path / "ck", verbose=False)
+    assert {c[0].month for c in fake["calls"]} == {8} and len(r4) == 12 and r4.fxx.notna().all()
 
 
 def test_nearest_cell_is_by_distance_not_degrees():

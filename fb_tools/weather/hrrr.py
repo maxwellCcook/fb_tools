@@ -1338,7 +1338,8 @@ def sample_hrrr_at_points(points, times, *, fields=("uv10", "gust"), fxx: int = 
         number of points (U/V 2.4 MB, gust about 1.2 MB), so cost scales with distinct hours.
     checkpoint_dir : Path, optional
         If given, each UTC month's rows are written to ``hrrr_points_YYYYMM.parquet`` there as it
-        completes, and months already present are read back instead of fetched (resume).
+        completes, and a month already present is read back instead of fetched (resume), provided
+        the file holds every requested point-hour of that month; otherwise the month is fetched again.
     n_threads : int
         Concurrent downloads; decoding is serial.
 
@@ -1430,8 +1431,10 @@ def sample_hrrr_at_points(points, times, *, fields=("uv10", "gust"), fxx: int = 
     for ym, part in req.groupby(month, sort=True):
         fp = checkpoint_dir / f"hrrr_points_{ym}.parquet" if checkpoint_dir is not None else None
         if fp is not None and fp.exists():
-            parts.append(pd.read_parquet(fp))
-            continue
+            done = part[[id_col, time_col]].merge(pd.read_parquet(fp), on=[id_col, time_col], how="left", indicator=True)
+            if (done["_merge"] == "both").all():                    # a file from a smaller request is fetched again
+                parts.append(done.drop(columns="_merge"))
+                continue
         out, nh, ng = one_month(part)
         n_hours, n_got = n_hours + nh, n_got + ng
         if fp is not None:

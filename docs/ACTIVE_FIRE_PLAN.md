@@ -2,6 +2,15 @@
 
 > **Status: build steps 1–2 and treatments done (2026-11-14)** — `firms.py`, `qa.py`, `timeutil.py`, `events.py`, `footprints.py`, `grids.py`, `tests/test_active_fire.py` (30 tests). The FIRMS fetch has run live; steps 2's functions have only run on synthetic data. Working notebook: `code/notebooks/active_fire/01_FIRMS.ipynb`. Next is step 3 (`swath.py`). Settle the remaining "Open at build time" items with Max as you reach them.
 >
+> **Events without perimeters and daily growth built (2026-12-03)** — `growth.py` (`group_events`, `merge_events_by_perimeter`, `daily_growth`, `summarize_events`), `timeutil.burn_day`, `grids.cell_detections`; 6 new tests (41 in `tests/test_active_fire.py`). Uncommitted on branch `active-fire-events`. Ported from the NW_NCFC prototype (`04n_growth_days.py`), which grouped cells with DBSCAN. Decisions (Max, 2026-12-03):
+> - **Growth is new cells per burn day**: the area of cells first detected that day (`first_detection_grid`, rule `"fraction"`), per event. This is a count of newly detected cells, not a footprint union or a perimeter difference, so the 11-13 decision against footprint-union growth stands.
+> - **Burn day** = local day of (time − `day_start_h`, default 6 h), so the ~01:30 overpass counts toward the day before. `tz` (name) or `utc_offset_h` (fixed) is the caller's choice; NW_NCFC uses UTC−7.
+> - **Linking**: two records link within `max_dist_m` (centre to centre) and `max_gap_days`; events are the connected groups (single linkage; KD-tree pairs + `scipy.sparse.csgraph.connected_components`, no scikit-learn; 1.3 s for 84,000 cell-days). **Defaults 5,000 m / 7 days, with every detection day of a cell as a record** (`detections=` from `cell_detections`), not the first day only. A cell takes the event of its first day, so a reburn in a later year is a new event.
+> - **Small events are kept and flagged**: every cell gets an event, a lone cell included (`n_cells = 1`); `small_event` is True below `min_cells` (default 6, ~140 ha at 480 m).
+> - **Why these defaults** (2014–2026 northern Colorado record, 23,070 cells): linking first days only split Cameron Peak 2020 into 5–18 events at every setting from 1,000 m / 3 d to 5,000 m / 10 d. With all detections it is 7 events at 1,500 m / 5 d, 4 at 2,500 m / 5 d and one (99% of its cells) at 5,000 m / 7 d: it had no detection anywhere on 8–12 September and re-emerged more than 2.5 km from recent detections. At the defaults East Troublesome, Mullen and Middle Fork are one event each; Cameron Peak and East Troublesome do not merge, nor do Calwood and Lefthand Canyon. Largest growth days: East Troublesome 2020-10-21, Cameron Peak 2020-10-16, Mullen 2020-09-25. 1,997 events, 323 of 6+ cells; small events hold 12% of the area.
+> - **Not measured**: merges of neighbouring fires in general. There is no complete perimeter set to count them against (FIRED splits Cameron Peak into three events and misses a third of its cells), so only the named pairs were checked. Other regions should re-check the thresholds.
+> - `merge_events_by_perimeter` is the optional second pass (an event joins the perimeter holding most of its cells, at least `min_fraction`; events sharing a perimeter merge; nothing is split). With FIRED it changed little here.
+
 > **Swath module deferred (Max, 2026-11-14).** FIRMS now serves version 2 detections (the Aspen Acres cache: S-NPP / NOAA-20 SP `version = 2`, NOAA-21 `2.0NRT`), so earthaccess no longer has a version advantage. `swath.py` moves behind treatments, point-pattern and plots; revisit it for the cloud / not-observed mask, exact sample/line geometry, sub-minute times, or science-quality NOAA-21. Build order is now: treatments → pointpattern → plots/animate → showcase notebook → swath.
 >
 > **Treatments built (2026-11-14)** — `treatments.py::treatment_detections`, `plot.py::plot_grid` / `color_norm` (`scale=` linear / log / sqrt; later plots take the same argument). 33 tests in `tests/test_active_fire.py`. Decisions (Max):
@@ -318,7 +327,7 @@ Conventions: NumPy docstrings, `pathlib`, copy-not-mutate, `print` progress, def
 - Cross-sensor FRP harmonization.
 - Inside-vs-outside treatment comparisons.
 - Fuel joins for FRP modelling.
-- Space-time clustering of detections into events.
+- ~~Space-time clustering of detections into events.~~ Built 2026-12-03 (`growth.group_events`).
 - Parks 2014-style interpolated progression.
 - FRE.
 

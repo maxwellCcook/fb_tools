@@ -1,5 +1,7 @@
 """HRRR episode wind: index parsing, gap policy, block cubes, runner plumbing — no engine, no network."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -210,9 +212,14 @@ def test_read_uv10_grib_returns_earth_relative(tmp_path):
     files = sorted(hrrr.default_hrrr_cache().glob("hrrr.*.uv10.grib2"))
     if not files:
         pytest.skip("no cached HRRR file")
+    import shutil
     import xarray as xr
-    got = hrrr._read_uv10_grib(files[0])
-    ds = xr.open_dataset(files[0], engine="cfgrib", backend_kwargs={"indexpath": ""})
+    try:                                   # a copy: a sampling run may be deleting files it added to the cache
+        fp = Path(shutil.copy(files[-1], tmp_path))
+    except FileNotFoundError:
+        pytest.skip("cached HRRR file removed while the test ran")
+    got = hrrr._read_uv10_grib(fp)
+    ds = xr.open_dataset(fp, engine="cfgrib", backend_kwargs={"indexpath": ""})
     ug, vg = hrrr._extract_uv(ds); ds.close()
     assert np.hypot(got["u"], got["v"]) == pytest.approx(np.hypot(ug, vg), abs=1e-4)
     j, i = np.unravel_index(np.argmin((got["lat"] - 40.0) ** 2 + (got["lon"] - 254.7) ** 2), ug.shape)

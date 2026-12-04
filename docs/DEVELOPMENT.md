@@ -31,6 +31,13 @@ Detailed logs kept separately:
 - `fetch_hrrr_wind_grid` crops each hour to the box as it is read. It held every hour's CONUS arrays (about
   45 MB an hour, 15 GB for a 14-day episode) until the end. Output unchanged.
 
+**2026-12-03 — active fire: events without perimeters, daily growth** (branch `active-fire-events`)
+- `active_fire/growth.py`: `group_events` (cells linked within 5,000 m and 7 days over every detection day,
+  connected groups; small events flagged, not dropped), `merge_events_by_perimeter`, `daily_growth`,
+  `summarize_events`. `timeutil.burn_day` and `grids.cell_detections` feed them.
+- Defaults chosen by Max from a sensitivity run on the northern Colorado VIIRS record; the table and reasons are
+  in `ACTIVE_FIRE_PLAN.md`.
+
 **2026-12-03 — branches consolidated, clean-up started**
 - `fod-discovery-doy`, `flammap-gridded-winds` and the NFDRS78 branch merged into `pyre-transmission`.
 - One single-band GeoTIFF writer, `utils.io.write_geotiff` (tiled DEFLATE via `raster_write_kwargs`), replaces

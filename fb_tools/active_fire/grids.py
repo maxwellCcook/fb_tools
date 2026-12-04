@@ -212,6 +212,34 @@ def first_detection_grid(boxes, grid, rule: str = "fraction", min_fraction: floa
     return grid.merge(first[cols], on="grid_id", how="inner")
 
 
+def cell_detections(boxes, cells):
+    """
+    Every detection that touched each cell: the cell's whole detection record, not only its first.
+
+    Used by ``group_events(detections=...)`` so that continued burning inside a fire
+    links its early and late growth.
+
+    Parameters
+    ----------
+    boxes : GeoDataFrame
+        From ``footprint_boxes``; the same boxes given to ``first_detection_grid``.
+    cells : GeoDataFrame
+        Cells of interest (``grid_id``), e.g. ``first_detection_grid`` output.
+
+    Returns
+    -------
+    DataFrame
+        ``grid_id``, ``acq_datetime`` (UTC) and ``satellite``: one row per footprint
+        overlapping a cell (any overlap), ordered by cell and time.
+    """
+    ib, ic, _ = _pieces(boxes, cells)
+    o = pd.DataFrame({"grid_id": cells["grid_id"].to_numpy()[ic],
+                      "acq_datetime": boxes["acq_datetime"].to_numpy()[ib],
+                      "satellite": boxes["satellite"].to_numpy()[ib]})
+    o["acq_datetime"] = pd.to_datetime(o["acq_datetime"], utc=True)
+    return o.sort_values(["grid_id", "acq_datetime"], kind="stable", ignore_index=True)
+
+
 def to_raster(grid_gdf, column: str, out_fp, *, nodata=np.nan, t0=None) -> Path:
     """
     Write one column of a grid GeoDataFrame to a GeoTIFF.

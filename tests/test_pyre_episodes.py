@@ -553,6 +553,13 @@ def test_episode_wind_cubes_names_and_reuses(tmp_path, monkeypatch):
     assert np.allclose(c["upwind_direction"], 270.0)
     ep.episode_wind_cubes(frames, layers, tmp_path / "cubes", verbose=False)        # both exist: no second fetch
     assert calls == [48, 30]
+    with np.load(cubes["ep_001"]) as z:                                             # a cube from before the rotation fix
+        old = {**{k: z[k] for k in z.files}, "source": np.asarray("hrrr_10m_nearest")}
+    np.savez_compressed(cubes["ep_001"], **old)
+    with pytest.raises(ValueError, match="unrotated"):
+        ep.load_wind_cube(cubes["ep_001"])
+    ep.episode_wind_cubes(frames, layers, tmp_path / "cubes", verbose=False)        # rebuilt in place, the other reused
+    assert calls == [48, 30, 30] and ep.load_wind_cube(cubes["ep_001"])["source"] == ep.WIND_CUBE_SOURCE
 
 
 def test_perimeter_split_half_and_variance_shares(tmp_path):

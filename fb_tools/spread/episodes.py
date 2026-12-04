@@ -570,6 +570,12 @@ def write_wind_cube(path, cube):
     return path
 
 
+def _wind_cube_source(path):
+    """The ``source`` stamp of a wind cube file."""
+    with np.load(path) as z:
+        return str(z["source"])
+
+
 def load_wind_cube(path):
     """Inverse of :func:`write_wind_cube`."""
     with np.load(path) as z:
@@ -605,7 +611,8 @@ def episode_wind_cubes(frames, layers_dir, out_dir, *, n_threads=2, cache_dir=No
         ``{episode_id: Path}`` for ``build_runs(wind_cubes=...)``. A cube is named
         ``<episode_id>_<first day>_<n>d_wind.npz`` (``<n>h`` for a part day) and
         reused when it exists, so a re-selected episode id never reuses another
-        date's or duration's cube.
+        date's or duration's cube. A cube that :func:`load_wind_cube` refuses
+        (built from unrotated HRRR winds) is rebuilt in place from the GRIB cache.
     """
     import rasterio
     from ..weather import hrrr
@@ -618,6 +625,10 @@ def episode_wind_cubes(frames, layers_dir, out_dir, *, n_threads=2, cache_dir=No
         times = pd.read_csv(fp, parse_dates=["datetime_utc"]).datetime_utc
         span = f"{len(times) // 24}d" if len(times) % 24 == 0 else f"{len(times)}h"
         cube_fp = out_dir / f"{eid}_{times.iloc[0]:%Y%m%d}_{span}_wind.npz"
+        if cube_fp.exists() and _wind_cube_source(cube_fp) != WIND_CUBE_SOURCE:
+            if verbose:
+                print(f"[episode_wind_cubes] {cube_fp.name}: built from unrotated HRRR winds, rebuilding")
+            cube_fp.unlink()
         if not cube_fp.exists():
             bounds = bounds or layer_bounds_lonlat(layers_dir)
             grid = hrrr.fetch_hrrr_wind_grid(times, bounds, cache_dir, n_threads=n_threads, verbose=verbose)

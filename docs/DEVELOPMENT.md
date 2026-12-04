@@ -19,6 +19,17 @@ Detailed logs kept separately:
 - Ensemble products and ignition folders are named by `EP_TAG` / `IGN_TAG`; wind cubes carry their length.
 - On this landscape the `"fod"` and `"fast_fires"` pools hold 2 and 0 seven-day windows at p97 since 2016.
 
+**2026-12-03 — branches consolidated, clean-up started**
+- `fod-discovery-doy`, `flammap-gridded-winds` and the NFDRS78 branch merged into `pyre-transmission`.
+- One single-band GeoTIFF writer, `utils.io.write_geotiff` (tiled DEFLATE via `raster_write_kwargs`), replaces
+  six hand-built profiles in `models/pyre.py`, `spread/pyre_outputs.py`, `spread/transmission.py` and
+  `spread/convert.py`. Values are unchanged; files are now tiled.
+- One mask rasterizer, `utils.geo.rasterize_mask` (moved from `pyre_outputs`, still importable there);
+  `fspro_outputs._ignition_mask` uses it.
+- Unused imports removed across the package.
+- Not merged: `bp.aggregate_ignition_bp` (FSPro BP rasters, paired) and `pyre_outputs.aggregate_realizations`
+  (run folders, streamed sums) take different inputs; a shared core is a design choice left for Max.
+
 **2026-11-23 / 24 — pyretechnics audit, shadow review, example notebook**
 - Audit prompted by the ELMFIRE 1.1 release. Ten fixes for errors that could give a wrong result silently
   (ignition reprojection, short weather arrays, required crown gate, cross-arm grid checks, one-arm and
@@ -86,8 +97,8 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
 3. Minor fixes found in the audit.
 4. pyretechnics upgrade test (2026.8.10 → 2026.11.20) in the existing `fb_pyre` environment, on a small
    reference case. The 2026.10.20 release corrects under-predicted spread and intensity and changes the license.
-5. Clean-up: an engine-neutral core, one raster writer, one mask rasterizer, one ensemble aggregator, notebook
-   glue moved into the package.
+5. Clean-up: ~~one raster writer~~, ~~one mask rasterizer~~ (2026-12-03); an engine-neutral core, one ensemble
+   aggregator *(decision)*, notebook glue moved into the package.
 6. Year-round weather record: full-calendar GridMET ERC and RTMA months 11–03 *(exports by Max; notebooks 00a/00b
    set up for them 2026-11-30)*, a
    calendar-day episode path, QC of winter fuel moisture.

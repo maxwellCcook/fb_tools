@@ -25,6 +25,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..utils.geo import rasterize_mask
+
 
 # Fraction of total burn-probability mass allowed within ``edge_cells`` of the
 # domain boundary before the domain is judged to have truncated spread.
@@ -123,17 +125,13 @@ def _ignition_mask(ignition, shape, transform, crs) -> np.ndarray:
         ignition = gpd.read_file(path)
 
     # Vector geometry — reproject to the grid CRS and burn it in.
-    from rasterio import features
-
     if hasattr(ignition, "geometry"):          # GeoDataFrame / GeoSeries
         gdf = ignition.to_crs(crs) if ignition.crs is not None else ignition
         geoms = list(gdf.geometry)
     else:                                       # bare shapely geometry
         geoms = [ignition]
 
-    return features.geometry_mask(
-        geoms, out_shape=shape, transform=transform, invert=True, all_touched=True
-    )
+    return rasterize_mask(geoms, transform, shape)
 
 
 # ── Output readers ────────────────────────────────────────────────────────────

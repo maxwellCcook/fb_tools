@@ -21,6 +21,13 @@ def is_valid_geom(g):
     return g is not None and not g.is_empty
 
 
+def rasterize_mask(geoms, transform, shape, *, all_touched=True):
+    """Boolean mask of the cells touched by ``geoms`` (an iterable of shapely geometries)."""
+    from rasterio.features import rasterize as _burn
+    return _burn(((g, 1) for g in geoms), out_shape=shape, transform=transform,
+                 all_touched=all_touched, dtype="uint8").astype(bool)
+
+
 def mask_raster(raster_path, geom, nodata_val=None):
     """
     Clip a raster to a geometry and return the first band as a numpy array.
@@ -327,7 +334,7 @@ def get_pyrome_id(
     """
     import geopandas as gpd
     from pathlib import Path as _Path
-    from shapely.geometry import Point, mapping
+    from shapely.geometry import Point
 
     # ── Load pyromes ──────────────────────────────────────────────────────────
     if isinstance(pyromes, (str, _Path)):

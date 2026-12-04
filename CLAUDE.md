@@ -48,8 +48,8 @@ suppression/
   containment.py — containment rules for stepped pyre runs (PyreFirelines; SectorContainment experimental)
 active_fire/   — FIRMS access, QA, events, footprints, grids, treatments, plots
 utils/
-  geo.py       — mask_raster, rasterize, clip_raster_inplace, lookup_pyrome, snapped_grid, is_valid_geom
-  io.py        — list_files(), raster_write_kwargs()
+  geo.py       — mask_raster, rasterize, rasterize_mask, clip_raster_inplace, lookup_pyrome, snapped_grid, is_valid_geom
+  io.py        — list_files(), raster_write_kwargs(), write_geotiff()
   plot.py      — plot_bands()
 analysis/
   zonal.py     — zonal statistics helpers
@@ -135,7 +135,8 @@ what is logged there.
   (~100 km, rows/cols multiples of 100) is pending. Duration is set by `check_domain_adequacy`.
 - **Scratch**: `~/fb_scratch/{coswap_pyre,pyre_example}` (`$FB_PYRE_SCRATCH`); only ensemble products go to Box.
 - **Shared helpers, defined once**: `hrrr.uv_to_speed_dir` (met FROM; m/s, km/h, mph), `hrrr.longest_true_run`,
-  `pyre_outputs.REALIZATION_LAYERS` / `rasterize_mask`. Do not re-derive these inline.
+  `pyre_outputs.REALIZATION_LAYERS`, `utils.geo.rasterize_mask`, `utils.io.write_geotiff` (every single-band
+  GeoTIFF write). Do not re-derive these inline.
 - **Diagnostics** (`code/dev/pyre/`): `g0`–`g1c` crown/units checks, `b1`–`b3` benchmark and
   spotting variance, `build_patched_engine.py`, `pyre_source.py` (pure-Python engine for cfunc access).
 - **Tests**: `test_pyre_destack.py`, `test_pyre_episodes.py`, `test_pyre_transmission.py`, `test_raster_to_layers.py` (engine-free, run in

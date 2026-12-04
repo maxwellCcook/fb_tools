@@ -36,8 +36,6 @@ import numpy as np
 import pandas as pd
 
 from fb_tools.weather.nfdrs import (
-    calc_1hr_fm,
-    calc_10hr_fm_instantaneous,
     calc_herb_fm,
     calc_herb_fm_gsi,
     calc_woody_fm,

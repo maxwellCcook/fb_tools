@@ -5,7 +5,6 @@ Apply per-pixel fuel modifications to a multi-band landscape DataArray,
 driven by EVT codes, treatment tables, or custom masks.
 """
 
-import re
 from pathlib import Path
 
 import numpy as np

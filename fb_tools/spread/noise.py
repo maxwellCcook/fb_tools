@@ -47,7 +47,6 @@ Caveats to carry with any number from here
 """
 
 import numpy as np
-import pandas as pd
 
 
 #: The P0.1 reference measurement.  See module docstring for provenance.

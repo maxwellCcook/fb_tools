@@ -37,7 +37,7 @@ import rasterio
 from rasterio.enums import Resampling
 
 from ..fuelscape.lcp import _NB_CODES
-from ..utils.io import raster_write_kwargs
+from ..utils.io import write_geotiff
 
 
 # ---------------------------------------------------------------------------
@@ -434,22 +434,17 @@ def destack_lcp(lcp_fp, out_dir, *, layers=None, resolution=None, resample="near
                 _check_range(layer, conv, valid)
                 data, dtype, out_nodata = conv.astype("float32"), "float32", None
 
-            profile = src.profile.copy()
-            profile.update(
-                driver="GTiff", count=1, dtype=dtype, nodata=out_nodata,
-                transform=dst_transform, width=dst_width, height=dst_height,
-                **raster_write_kwargs(),
-            )
-            with rasterio.open(out_fp, "w", **profile) as dst:
-                dst.write(data, 1)
-                dst.set_band_description(1, layer)
-                dst.update_tags(
+            write_geotiff(
+                out_fp, data.astype(dtype), transform=dst_transform, crs=src.crs, nodata=out_nodata,
+                description=layer,
+                tags=dict(
                     pyre_layer=layer,
                     source_band=str(desc),
                     source_lcp=lcp_fp.name,
                     units=PYRE_LAYERS[layer][2],
                     slope_units=str(resolved_slope_units),
-                )
+                ),
+            )
 
             if verbose:
                 finite = data[np.isfinite(data)]
@@ -513,9 +508,5 @@ def raster_to_layers(src_fp, layers_dir, name, *, dtype="int16", nodata=-9999):
         if src.nodata is not None:
             a[a == src.nodata] = nodata
         a = np.where(np.isfinite(a), a, nodata)
-        profile = ref.profile.copy()
-        profile.update(count=1, dtype=dtype, nodata=nodata, compress="deflate")
-        out = layers_dir / f"{name}.tif"
-        with rasterio.open(out, "w", **profile) as dst:
-            dst.write(a.astype(dtype), 1)
-    return out
+        return write_geotiff(layers_dir / f"{name}.tif", a.astype(dtype), transform=ref.transform, crs=ref.crs,
+                             nodata=nodata)

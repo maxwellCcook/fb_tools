@@ -6,6 +6,8 @@ import glob
 import os
 from pathlib import Path
 
+import numpy as np
+
 
 def list_files(path, ext, recursive=True):
     """
@@ -103,3 +105,43 @@ def raster_write_kwargs(compress="deflate", blocksize=512, zstd_level=9):
     if compress == "zstd":
         kw["zstd_level"] = zstd_level
     return kw
+
+
+def write_geotiff(path, arr, *, transform, crs, nodata=None, tags=None, description=None, **write_kwargs):
+    """
+    Write one 2-D array as a single-band GeoTIFF with the package's creation options.
+
+    Parameters
+    ----------
+    path : str or Path
+        Output file; parent folders are created.
+    arr : numpy.ndarray
+        2-D array, written in its own dtype.
+    transform : affine.Affine
+    crs : rasterio CRS or anything rasterio accepts
+    nodata : float or int, optional
+    tags : dict, optional
+        Dataset tags.
+    description : str, optional
+        Band description.
+    **write_kwargs
+        Passed to :func:`raster_write_kwargs` (e.g. ``compress="zstd"``).
+
+    Returns
+    -------
+    Path
+    """
+    import rasterio
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    arr = np.asarray(arr)
+    profile = dict(driver="GTiff", height=arr.shape[0], width=arr.shape[1], count=1, dtype=str(arr.dtype),
+                   crs=crs, transform=transform, nodata=nodata, **raster_write_kwargs(**write_kwargs))
+    with rasterio.open(path, "w", **profile) as dst:
+        dst.write(arr, 1)
+        if description:
+            dst.set_band_description(1, description)
+        if tags:
+            dst.update_tags(**tags)
+    return path

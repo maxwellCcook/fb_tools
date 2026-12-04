@@ -995,7 +995,6 @@ def postprocess_fspro_outputs(
     correct georeferencing — full reprojection is not needed.
     """
     import rasterio
-    from rasterio.transform import from_origin
 
     output_dir = Path(output_dir).resolve()
     if not output_dir.exists():

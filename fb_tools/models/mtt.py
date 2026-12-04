@@ -27,7 +27,6 @@ from pathlib import Path
 import pandas as pd
 
 from .base import run_cli, _write_shortterm_inputs
-from .scenarios import _MTT_DEFAULTS, _DEFAULTS
 
 
 # Required MTT-specific keys in the params dict.

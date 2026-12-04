@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..utils.io import write_geotiff
 from .pyre_outputs import assert_same_grid, one_arm, raster_grid, read_realization
 
 SHADOW_LAYER = "treatment_shadow"
@@ -310,7 +311,6 @@ def realization_transmission(run_dir, *, treated, block_ids, atom_ids=None, writ
         mostly-shadowed cell, :func:`treatment_entry_time`); one row per atom
         reached (``atom_id, arrival_h``), empty if ``atom_ids`` is None.
     """
-    import rasterio
 
     run_dir = Path(run_dir)
     r = read_realization(run_dir, layers=("time_of_arrival",))
@@ -365,12 +365,9 @@ def realization_transmission(run_dir, *, treated, block_ids, atom_ids=None, writ
                "n_blocks_intercepted": int((blocks.shadow_frac >= 0.5).sum()),
                "n_atoms_reached": int(len(atoms))}
     if write_shadow:
-        prof = dict(driver="GTiff", height=toa.shape[0], width=toa.shape[1], count=1, dtype="float32",
-                    crs=r["crs"], transform=r["transform"], compress="deflate", nodata=None)
         for name, a in ((SHADOW_LAYER, shadow), (EMBER_LAYER, ember)):
-            with rasterio.open(run_dir / f"{name}.tif", "w", **prof) as dst:
-                dst.write(a, 1)
-                dst.update_tags(arm=str(man.get("arm")))
+            write_geotiff(run_dir / f"{name}.tif", a.astype("float32"), transform=r["transform"], crs=r["crs"],
+                          tags={"arm": str(man.get("arm"))})
     return summary, blocks, atoms
 
 
@@ -471,7 +468,6 @@ def shadow_probability(run_dirs, out_dir, *, arm=None, verbose=True):
         assert_same_grid(grid, raster_grid(rd / f"{SHADOW_LAYER}.tif"), label=f"{rd / SHADOW_LAYER}.tif")
         with rasterio.open(rd / "time_of_arrival.tif") as s:
             b = np.isfinite(s.read(1))
-            profile = {**s.profile, "dtype": "float32", "nodata": np.nan, "compress": "deflate"}
         with rasterio.open(rd / f"{SHADOW_LAYER}.tif") as s:
             sh = s.read(1)
         if n_s is None:
@@ -481,15 +477,12 @@ def shadow_probability(run_dirs, out_dir, *, arm=None, verbose=True):
         n_b += b
     n = len(run_dirs)
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     with np.errstate(invalid="ignore", divide="ignore"):
         rasters = {"ShadowProb": (n_s / n).astype("float32"),
                    "ShadowGivenBurn": np.where(n_b > 0, n_s / n_b, np.nan).astype("float32")}
-    paths = {}
-    for name, a in rasters.items():
-        paths[name] = out_dir / f"{name}.tif"
-        with rasterio.open(paths[name], "w", **profile) as dst:
-            dst.write(a, 1)
+    paths = {name: write_geotiff(out_dir / f"{name}.tif", a, transform=ref["transform"], crs=ref["crs"],
+                                 nodata=np.nan)
+             for name, a in rasters.items()}
     if verbose:
         print(f"[shadow_probability] {n} realizations (arm {arm}) -> {out_dir} ({', '.join(rasters)})")
     return paths

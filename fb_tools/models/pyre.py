@@ -17,7 +17,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ..spread.pyre_outputs import REALIZATION_LAYERS, rasterize_mask
+from ..spread.pyre_outputs import REALIZATION_LAYERS
+from ..utils.geo import rasterize_mask
+from ..utils.io import write_geotiff
 
 # ── Version / physics-setting provenance ─────────────────────────────────────
 
@@ -537,17 +539,10 @@ def _behavior_opts(kw):
 
 def _write_layers(out_dir, arrays, mask, transform, crs):
     """Write ``{name: 2-D array}`` as float32 GeoTIFFs, NaN where ``mask`` is False."""
-    import rasterio
-    out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    rows, cols = next(iter(arrays.values())).shape
-    profile = dict(driver="GTiff", height=rows, width=cols, count=1, dtype="float32",
-                   crs=crs, transform=transform, compress="deflate", nodata=np.nan)
     for name, a in arrays.items():
         a = a.astype("float32")
         a[~mask] = np.nan
-        with rasterio.open(out_dir / f"{name}.tif", "w", **profile) as dst:
-            dst.write(a, 1)
+        write_geotiff(Path(out_dir) / f"{name}.tif", a, transform=transform, crs=crs, nodata=np.nan)
 
 
 # ── Single-run product: potential fire behavior, no spread ───────────────────

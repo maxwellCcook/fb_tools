@@ -11,7 +11,6 @@ import os
 import gc
 from pathlib import Path
 
-import pandas as pd
 import rioxarray as rxr
 import xarray as xr
 

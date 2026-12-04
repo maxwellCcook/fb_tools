@@ -16,6 +16,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ..utils.geo import rasterize_mask
+from ..utils.io import write_geotiff
+
 DAY_MARKS = (1, 2, 3, 5, 7, 14, 21)
 
 #: What one realization writes (``models.pyre`` imports this; the first entry is spread-only).
@@ -23,13 +26,6 @@ REALIZATION_LAYERS = ("time_of_arrival", "fire_type", "spread_rate", "spread_dir
                       "fireline_intensity", "flame_length")
 
 DEFAULT_FIREBRAND_FLUX = 5e-11        # pyretechnics' ``firebrands_per_unit_heat``
-
-
-def rasterize_mask(geoms, transform, shape, *, all_touched=True):
-    """Boolean mask of the cells touched by ``geoms`` (an iterable of shapely geometries)."""
-    from rasterio.features import rasterize
-    return rasterize(((g, 1) for g in geoms), out_shape=shape, transform=transform,
-                     all_touched=all_touched, dtype="uint8").astype(bool)
 
 
 def _flux(manifest, override=None):
@@ -395,7 +391,6 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
         If the runs span several arms and ``arm`` is not given, if no run is in
         ``arm``, or if a weighted ignition has no run.
     """
-    import rasterio
     run_dirs = [Path(p) for p in run_dirs]
     if not run_dirs:
         raise ValueError("aggregate_realizations needs at least one run directory")
@@ -412,8 +407,6 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
             z = lambda dt: np.zeros(b.shape, dtype=dt)          # noqa: E731
             sums = {"n": z("int32"), "w": z("float64"), "fl": z("float64"), "toa": z("float64"), "fb": z("float64"),
                     "arr": {d: z("float64") for d in day_marks}}
-            profile = dict(driver="GTiff", height=b.shape[0], width=b.shape[1], count=1,
-                           crs=r["crs"], transform=r["transform"], compress="deflate")
             cell_m2 = r["res_m"] ** 2
             ref = r
         else:
@@ -445,14 +438,9 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
         rasters["Firebrands"] = (sums["fb"] / w_total).astype("float32")
 
     out_dir = Path(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    paths = {}
-    for name, a in rasters.items():
-        fp = out_dir / f"{name}.tif"
-        prof = {**profile, "dtype": str(a.dtype), "nodata": None if a.dtype.kind == "i" else np.nan}
-        with rasterio.open(fp, "w", **prof) as dst:
-            dst.write(a, 1)
-        paths[name] = fp
+    paths = {name: write_geotiff(out_dir / f"{name}.tif", a, transform=ref["transform"], crs=ref["crs"],
+                                 nodata=None if a.dtype.kind == "i" else np.nan)
+             for name, a in rasters.items()}
     if verbose:
         print(f"[aggregate_realizations] {n_runs} realizations{'' if weights is None else ', weighted'} "
               f"(arm {arm}) -> {out_dir} ({', '.join(rasters)})")

@@ -1095,7 +1095,9 @@ def hrrr_uv10(dt, cache_dir=None, *, timeout: int = 60) -> dict:
     Raises
     ------
     FileNotFoundError
-        The hour is not in the archive.
+        The hour is not in the archive (HTTP 404).
+    PermissionError
+        The archive refused the request (HTTP 403) — never read as a missing hour.
     """
     dt = pd.Timestamp(dt)
     cache_dir = Path(cache_dir) if cache_dir is not None else default_hrrr_cache()
@@ -1104,8 +1106,10 @@ def hrrr_uv10(dt, cache_dir=None, *, timeout: int = 60) -> dict:
     if not fp.exists():
         url = hrrr_url(dt)
         r = _get_retry(url + ".idx", timeout=timeout)
-        if r.status_code in (403, 404):
+        if r.status_code == 404:
             raise FileNotFoundError(f"No HRRR analysis for {dt}: {url}")
+        if r.status_code == 403:
+            raise PermissionError(f"HRRR archive refused the request for {dt} (HTTP 403): {url}")
         r.raise_for_status()
         buf = b""
         for a, b in _uv10_byte_ranges(r.text):

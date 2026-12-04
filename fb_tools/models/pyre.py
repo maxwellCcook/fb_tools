@@ -454,7 +454,7 @@ def run_realization(layers_dir, weather, ignition, out_dir, *, seed, duration_h,
     n_burned = int(burned.sum())
     # A fire that never leaves its footprint is an outcome (an ignition in a non-spreading
     # fuel), not a failure: it is written like any other run and flagged in the manifest.
-    stop_condition = "no_spread" if n_burned <= int((win < 0).sum()) else out["stop_condition"]
+    stop_condition = out["stop_condition"] if _left_footprint(burned, (r0, c0), win) else "no_spread"
 
     _write_layers(out_dir, {k: np.asarray(m[k]) for k in OUTPUT_LAYERS}, burned, transform, crs)
     if held is not None:
@@ -535,6 +535,15 @@ def _behavior_opts(kw):
     if bad:
         raise TypeError(f"unknown fire-behavior option(s) {sorted(bad)}; allowed: {sorted(BEHAVIOR_OPTS)}")
     return {**BEHAVIOR_OPTS, **kw}
+
+
+def _left_footprint(burned, origin, win):
+    """True if any cell outside the ignition footprint burned (``win`` is negative inside it)."""
+    outside = np.array(burned, dtype=bool)
+    r0, c0 = origin
+    block = outside[r0:r0 + win.shape[0], c0:c0 + win.shape[1]]
+    block[np.asarray(win) < 0] = False
+    return bool(outside.any())
 
 
 def _write_layers(out_dir, arrays, mask, transform, crs):

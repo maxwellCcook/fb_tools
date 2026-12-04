@@ -30,7 +30,9 @@ DEFAULT_FIREBRAND_FLUX = 5e-11        # pyretechnics' ``firebrands_per_unit_heat
 
 def _flux(manifest, override=None):
     """Firebrand flux for a run: explicit override, else its ``spot_config``, else the engine default."""
-    return override or (manifest.get("spot_config") or {}).get("firebrands_per_unit_heat", DEFAULT_FIREBRAND_FLUX)
+    if override is not None:
+        return override
+    return (manifest.get("spot_config") or {}).get("firebrands_per_unit_heat", DEFAULT_FIREBRAND_FLUX)
 
 
 def raster_grid(fp):

@@ -489,6 +489,12 @@ def raster_to_layers(src_fp, layers_dir, name, *, dtype="int16", nodata=-9999):
     -------
     Path
         The written raster.
+
+    Raises
+    ------
+    ValueError
+        The source is in another CRS, at another cell size (x or y), off the layers'
+        cell lattice, or holds fractional values while ``dtype`` is an integer type.
     """
     import rasterio
     from rasterio.windows import from_bounds
@@ -496,8 +502,9 @@ def raster_to_layers(src_fp, layers_dir, name, *, dtype="int16", nodata=-9999):
     with rasterio.open(layers_dir / "slope.tif") as ref, rasterio.open(src_fp) as src:
         if src.crs != ref.crs:
             raise ValueError(f"{src_fp} is in {src.crs}, the layers are in {ref.crs}")
-        if abs(abs(src.transform.a) - abs(ref.transform.a)) > 1e-6:
-            raise ValueError(f"{src_fp} is at {abs(src.transform.a)} m, the layers at {abs(ref.transform.a)} m")
+        src_res, ref_res = (abs(src.transform.a), abs(src.transform.e)), (abs(ref.transform.a), abs(ref.transform.e))
+        if max(abs(s - r) for s, r in zip(src_res, ref_res)) > 1e-6:
+            raise ValueError(f"{src_fp} cells are {src_res} m (x, y), the layers' {ref_res} m")
         dc = (ref.transform.c - src.transform.c) / src.transform.a
         dr = (ref.transform.f - src.transform.f) / src.transform.e
         if abs(dc - round(dc)) > 1e-3 or abs(dr - round(dr)) > 1e-3:
@@ -508,5 +515,8 @@ def raster_to_layers(src_fp, layers_dir, name, *, dtype="int16", nodata=-9999):
         if src.nodata is not None:
             a[a == src.nodata] = nodata
         a = np.where(np.isfinite(a), a, nodata)
+        if np.issubdtype(np.dtype(dtype), np.integer) and not np.array_equal(a, np.rint(a)):
+            raise ValueError(f"{src_fp} holds fractional values; writing {dtype} would truncate them — "
+                             f"pass dtype=\"float32\"")
         return write_geotiff(layers_dir / f"{name}.tif", a.astype(dtype), transform=ref.transform, crs=ref.crs,
                              nodata=nodata)

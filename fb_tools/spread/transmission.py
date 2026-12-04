@@ -390,9 +390,12 @@ def transmission_batch(results, *, arm=None, **kwargs):
     Raises
     ------
     ValueError
-        If the ok rows span several arms and ``arm`` is not given, or none is in ``arm``.
+        If there is no ok row, the ok rows span several arms and ``arm`` is not given,
+        or none is in ``arm``.
     """
     ok = results[results.status == "ok"]
+    if ok.empty:
+        raise ValueError(f"no ok run in results ({len(results)} row(s)); nothing to trace")
     arms = sorted(ok["arm"].astype(str).unique())
     if arm is not None:
         ok = ok[ok["arm"] == arm]

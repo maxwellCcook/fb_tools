@@ -95,7 +95,9 @@ def test_fetch_grid_refuses_long_gap_and_pre_archive(fake_uv10, tmp_path):
 def test_block_factors():
     assert ep.block_factors((1738, 1730)) == (79, 10)
     assert ep.block_factors((1000, 900)) == (100, 100)
-    assert ep.block_factors((7, 9), target=5) == (1, 3)
+    assert ep.block_factors((4, 9), target=5) == (4, 3)
+    with pytest.raises(ValueError, match="no divisor"):       # a prime dimension above the target
+        ep.block_factors((7, 9), target=5)
 
 
 @pytest.fixture

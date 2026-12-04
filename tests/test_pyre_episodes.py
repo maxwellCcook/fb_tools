@@ -337,10 +337,9 @@ def test_ignition_matrix_reprojects_to_the_grid_crs():
 
 
 def test_build_fast_fires_table_from_fired(tmp_path):
-    import pytest as _pt
-    fp = ep.Path("/Users/mcc/Library/CloudStorage/Box-Box/MCC/data/wildfire/FIRED/raw/fired_v2025var_usa_lower48_2000-2026_s05_t11_events.gpkg")
+    from conftest import FIRED_EVENTS as fp
     if not fp.exists():
-        _pt.skip("FIRED events file not on this machine")
+        pytest.skip("FIRED events file not on this machine (set FB_FIRED_EVENTS)")
     t = ep.build_fast_fires_table(fp, tmp_path / "fast.csv")
     assert (t.mx_grw_ha >= ep.FAST_FIRE_GROWTH_HA).all() and {"fired_id", "mx_grw_dte", "lon", "lat"} <= set(t.columns)
     assert (tmp_path / "fast.csv").exists() and len(t) > 1000
@@ -399,3 +398,43 @@ def test_prune_realizations_keeps_what_is_asked_and_says_what_is_gone(tmp_path):
     with pytest.raises(FileNotFoundError, match="prune_realizations"):
         po.summarize_realization(tmp_path / "r")
     assert po.prune_realizations([tmp_path / "r"], verbose=False) == 0                                  # idempotent
+
+
+# ── minor audit fixes (2026-12-03) ───────────────────────────────────────────
+
+def test_no_spread_is_judged_outside_the_footprint():
+    """A footprint holding non-burnable cells must not hide spread beyond it."""
+    win = np.full((3, 3), -1.0, dtype="float32")
+    burned = np.zeros((10, 10), bool)
+    burned[2:5, 2:4] = True                      # 6 of the 9 footprint cells burn (3 are non-burnable)
+    assert not pyre._left_footprint(burned, (2, 2), win)
+    burned[5, 2:4] = True                        # 8 burned cells: still fewer than the footprint, but it spread
+    assert pyre._left_footprint(burned, (2, 2), win)
+
+
+def test_flux_override_of_zero_is_kept():
+    man = {"spot_config": {"firebrands_per_unit_heat": 7e-11}}
+    assert po._flux(man, 0.0) == 0.0 and po._flux(man) == 7e-11 and po._flux({}) == po.DEFAULT_FIREBRAND_FLUX
+
+
+def test_block_factors_rejects_a_prime_dimension():
+    assert ep.block_factors((3000, 1000)) == (100, 100) and ep.block_factors((7, 60)) == (7, 60)
+    with pytest.raises(ValueError, match="no divisor"):
+        ep.block_factors((1009, 1000))
+
+
+def test_transmission_batch_with_no_ok_run_raises_clearly():
+    from fb_tools.spread import transmission as tr
+    res = pd.DataFrame({"status": ["failed"], "arm": ["base"], "out_dir": ["x"]})
+    with pytest.raises(ValueError, match="no ok run"):
+        tr.transmission_batch(res, treated=None, block_ids=None)
+
+
+def test_hrrr_403_is_not_a_missing_hour(tmp_path, monkeypatch):
+    from fb_tools.weather import hrrr
+
+    class _R:
+        status_code = 403
+    monkeypatch.setattr(hrrr, "_get_retry", lambda *a, **k: _R())
+    with pytest.raises(PermissionError, match="403"):
+        hrrr.hrrr_uv10("2020-08-14 20:00", cache_dir=tmp_path)

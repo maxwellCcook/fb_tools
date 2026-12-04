@@ -491,8 +491,20 @@ def layer_bounds_lonlat(layers_dir, *, margin_km=5.0, n_edge=25):
 
 
 def block_factors(shape, target=100):
-    """Largest divisor of each dimension not above ``target`` — a block the engine can repeat exactly."""
-    return tuple(max(k for k in range(1, min(int(n), int(target)) + 1) if n % k == 0) for n in shape)
+    """
+    Largest divisor of each dimension not above ``target`` — a block the engine can repeat exactly.
+
+    Raises
+    ------
+    ValueError
+        A dimension above ``target`` has no divisor but 1 (a prime row or column count), which
+        would make the wind cube as large as the landscape. ``clip_lcp`` cuts 100-cell multiples.
+    """
+    out = tuple(max(k for k in range(1, min(int(n), int(target)) + 1) if n % k == 0) for n in shape)
+    if any(k == 1 and n > target for k, n in zip(out, shape)):
+        raise ValueError(f"grid {tuple(shape)} has a dimension with no divisor in 2..{target}; "
+                         f"clip the landscape to round multiples (fuelscape.lcp.clip_lcp) or pass block=")
+    return out
 
 
 def episode_wind_cube(hrrr, transform, crs, shape, *, block=None, target_block=100):

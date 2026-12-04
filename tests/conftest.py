@@ -4,6 +4,7 @@ Tests that need real model output or cached weather are skipped rather than
 failed when the data is absent, so the suite stays runnable on a clean clone.
 """
 
+import os
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,13 @@ WEATHER_DIR = REPO_ROOT / "data" / "weather"
 GRIDMET_CSV = (
     REPO_ROOT / "data" / "tabular" / "raw" / "weather" / "gridmet_clim_CO_pyromes.csv"
 )
+
+# FIRED events (outside the repo). Set FB_FIRED_EVENTS to its path; the test skips when absent.
+FIRED_EVENTS = Path(os.environ.get(
+    "FB_FIRED_EVENTS",
+    Path.home() / "Library/CloudStorage/Box-Box/MCC/data/wildfire/FIRED/raw"
+    / "fired_v2025var_usa_lower48_2000-2026_s05_t11_events.gpkg",
+))
 
 
 @pytest.fixture(scope="session")

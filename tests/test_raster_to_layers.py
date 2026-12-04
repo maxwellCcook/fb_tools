@@ -46,3 +46,17 @@ def test_off_lattice_or_wrong_resolution_is_rejected(layers, tmp_path):
         dst.write(np.zeros((1, 5, 5), "float32"))
     with pytest.raises(ValueError, match=" m"):
         raster_to_layers(tmp_path / "coarse.tif", layers, "y")
+
+
+def test_y_resolution_and_fractional_values_are_checked(layers, tmp_path):
+    with rasterio.open(tmp_path / "tall.tif", "w", driver="GTiff", height=20, width=20, count=1, dtype="float32",
+                       crs="EPSG:5070", transform=from_origin(1000.0, 5000.0, RES, 2 * RES)) as dst:
+        dst.write(np.zeros((20, 20), "float32"), 1)
+    with pytest.raises(ValueError, match="cells are"):
+        raster_to_layers(tmp_path / "tall.tif", layers, "tall")
+    _write(tmp_path / "frac.tif", np.full((20, 20), 0.5), x0=1000.0, y0=5000.0)
+    with pytest.raises(ValueError, match="fractional"):
+        raster_to_layers(tmp_path / "frac.tif", layers, "frac")
+    out = raster_to_layers(tmp_path / "frac.tif", layers, "frac", dtype="float32", nodata=np.nan)
+    with rasterio.open(out) as src:
+        assert np.allclose(src.read(1), 0.5)

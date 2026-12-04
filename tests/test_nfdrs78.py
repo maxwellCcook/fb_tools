@@ -287,3 +287,13 @@ def test_nfdrs78_daily_chain():
     assert (out["erc"] > 0).all() and (out["erc"] < 120).all()
     out2 = nfdrs78_daily(d, lat_deg=40.5, weighted_sticks=False)
     assert not np.allclose(out2["mc10"], out["mc10"])
+
+
+def test_daily_observations_keeps_hourly_sow_named_sow():
+    """sow_col="sow" must reach the daily frame (it was blanked before the sow_col read)."""
+    import pandas as pd
+    from fb_tools.weather.nfdrs78 import daily_observations
+    idx = pd.date_range("2020-07-01", periods=48, freq="h")
+    h = pd.DataFrame({"datetime_lst": idx, "temp_f": 70.0, "rh_pct": 30.0, "precip_in": 0.0, "sow": 2})
+    d = daily_observations(h, hour=13, sow_col="sow")
+    assert (d["sow"] == 2).all()

@@ -499,7 +499,8 @@ def daily_observations(
         obs = obs.merge(s, on=["station_id", "date"], how="left")
     else:
         obs["solar_frac"] = np.nan
-        obs["sow"] = np.nan
+        if "sow" not in obs:          # keep an hourly "sow" column (sow_col="sow") instead of blanking it
+            obs["sow"] = np.nan
     if sow_col and sow_col in obs:
         obs["sow"] = obs[sow_col].astype(float).fillna(obs["sow"])
     if snow_col in obs:

@@ -251,6 +251,38 @@ def test_summaries_are_not_rounded_before_differencing(tmp_path):
     assert d.d_max_toa_h.iloc[0] == pytest.approx(0.05, abs=1e-5)
 
 
+def test_aggregate_paired_deltas(tmp_path):
+    """Pair by pair, treated minus baseline: prevented and induced shares, and delay where both burned."""
+    nan = np.nan
+    base = {"i": [60.0, 60.0, nan, nan], "j": [60.0, 60.0, nan, nan]}        # row 0 of a 1x4 grid, minutes
+    trt = {"i": [180.0, nan, 60.0, nan], "j": [60.0, 60.0, nan, nan]}        # i: delayed, prevented, induced; j: no change
+    dirs = []
+    for arm, runs in (("base", base), ("trt", trt)):
+        for ign, row in runs.items():
+            d = tmp_path / f"{arm}_{ign}"
+            _write_run(d, np.array([row], dtype="float32"), {"arm": arm, "condition_id": "c", "ignition_id": ign,
+                                                             "episode_id": "e"})
+            dirs.append(d)
+    _write_run(tmp_path / "lone", np.array([base["i"]], dtype="float32"),
+               {"arm": "base", "condition_id": "c", "ignition_id": "k", "episode_id": "e"})   # no treated partner
+    paths = po.aggregate_paired_deltas(dirs + [tmp_path / "lone"], tmp_path / "d", baseline="base", treated="trt",
+                                       verbose=False)
+    rd = lambda k: rasterio.open(paths[k]).read(1)[0]                        # noqa: E731
+    assert rd("PreventedProb").tolist() == [0.0, 0.5, 0.0, 0.0]
+    assert rd("InducedProb").tolist() == [0.0, 0.0, 0.5, 0.0]
+    assert rd("DeltaBurnProb").tolist() == [0.0, -0.5, 0.5, 0.0]
+    dt = rd("DeltaArrival")
+    assert dt[0] == pytest.approx(1.0) and dt[1] == 0.0 and np.isnan(dt[2:]).all()   # hours; (2 h + 0 h) / 2 pairs
+    assert rd("n_both").tolist() == [2, 1, 0, 0]
+    tags = rasterio.open(paths["DeltaBurnProb"]).tags()
+    assert tags["DELTA_SIGN"] == "treated_minus_baseline" and tags["n_pairs"] == "2"
+    w = po.aggregate_paired_deltas(dirs, tmp_path / "w", baseline="base", treated="trt", weights={"i": 3, "j": 1},
+                                   verbose=False)
+    assert rasterio.open(w["DeltaBurnProb"]).read(1)[0].tolist() == [0.0, -0.75, 0.75, 0.0]
+    with pytest.raises(ValueError, match="no run pairs"):
+        po.aggregate_paired_deltas(dirs, tmp_path / "x", baseline="base", treated="nope", verbose=False)
+
+
 def test_paired_deltas_reached_outcome():
     """A zone only one arm reaches is counted, not dropped as a NaN delay."""
     arr = {"a": [5.0, 5.0, np.nan, np.nan], "b": [7.0, np.nan, 3.0, np.nan]}
@@ -479,3 +511,92 @@ def test_hrrr_403_is_not_a_missing_hour(tmp_path, monkeypatch):
     monkeypatch.setattr(hrrr, "_get_retry", lambda *a, **k: _R())
     with pytest.raises(PermissionError, match="403"):
         hrrr.hrrr_uv10("2020-08-14 20:00", cache_dir=tmp_path)
+
+
+# ── helpers that replace hand-wiring in 01f ──────────────────────────────────
+
+def test_build_runs_takes_the_sampled_ignition_table():
+    sites = pd.DataFrame({"ign_id": [0, 7], "path": ["a.shp", "b.shp"], "w_i": [0.5, 0.5]})
+    runs = pyre.build_runs({"a": "la"}, sites, {"e": "e.csv"}, {"c": {"crown_gate": 0.0}}, base_seed=1, out_root="o")
+    assert runs.ignition_id.tolist() == ["ign_000", "ign_007"] and runs.footprint.tolist() == ["a.shp", "b.shp"]
+    assert pyre.ignition_id(7) == "ign_007"
+    with pytest.raises(ValueError, match="lacks"):
+        pyre.ignition_paths(sites.drop(columns="path"))
+    with pytest.raises(ValueError, match="repeated"):
+        pyre.ignition_paths(pd.DataFrame({"ign_id": [1, 1], "path": ["a", "b"]}))
+
+
+def test_episode_wind_cubes_names_and_reuses(tmp_path, monkeypatch):
+    from fb_tools.weather import hrrr
+    layers = tmp_path / "layers"
+    layers.mkdir()
+    with rasterio.open(layers / "slope.tif", "w", driver="GTiff", height=200, width=300, count=1, dtype="float32",
+                       transform=from_origin(-902145.0, 1829955.0, 30.0, 30.0), crs="EPSG:5070") as dst:
+        dst.write(np.zeros((200, 300), "float32"), 1)
+    frames = {}
+    for eid, n in (("ep_000", 48), ("ep_001", 30)):
+        frames[eid] = tmp_path / f"{eid}.csv"
+        pd.DataFrame({"datetime_utc": pd.date_range("2020-07-01 18:00", periods=n, freq="h")}).to_csv(frames[eid])
+    calls = []
+
+    def fake_fetch(times, bounds, cache_dir=None, **kw):
+        calls.append(len(times))
+        lon, lat = np.meshgrid(np.linspace(bounds[0], bounds[2], 6), np.linspace(bounds[1], bounds[3], 6))
+        u = np.full((len(times), 6, 6), 5.0, "float32")                # 5 m/s toward the east = FROM 270
+        return {"u": u, "v": np.zeros_like(u), "lat": lat, "lon": lon}
+
+    monkeypatch.setattr(hrrr, "fetch_hrrr_wind_grid", fake_fetch)
+    cubes = ep.episode_wind_cubes(frames, layers, tmp_path / "cubes", verbose=False)
+    assert cubes["ep_000"].name == "ep_000_20200701_2d_wind.npz" and cubes["ep_001"].name == "ep_001_20200701_30h_wind.npz"
+    c = ep.load_wind_cube(cubes["ep_000"])
+    assert c["wind_speed_10m"].shape[0] == 48 and c["wind_speed_10m"].mean() == pytest.approx(18.0, rel=1e-4)
+    assert np.allclose(c["upwind_direction"], 270.0)
+    ep.episode_wind_cubes(frames, layers, tmp_path / "cubes", verbose=False)        # both exist: no second fetch
+    assert calls == [48, 30]
+
+
+def test_perimeter_split_half_and_variance_shares(tmp_path):
+    dirs = []
+    for k, ign in enumerate("wxyz"):
+        toa = np.full((4, 4), np.nan, dtype="float32")
+        toa[k, : k + 1] = 60.0                                          # site k burns k+1 cells of row k
+        for e in ("e0", "e1"):
+            d = tmp_path / f"{ign}_{e}"
+            _write_run(d, toa, {"arm": "a", "ignition_id": ign, "episode_id": e, "condition_id": "c"})
+            dirs.append(d)
+    geom, crs = po.burned_perimeter(dirs)
+    assert geom.area == pytest.approx(10 * 100.0) and str(crs) == "EPSG:32613"   # 1+2+3+4 cells of 10 m
+    sh = po.split_half_burnprob(dirs, seed=0)
+    assert sh["n_sites"] == (2, 2) and sh["abs_diff"].size == 10
+    # two sites per half, disjoint fires: each burned cell is 0.5 in one half and 0 in the other
+    assert set(np.unique(sh["bp_a"])) <= {0.0, 0.5} and sh["p90_abs_diff"] == 0.5 and sh["median_bp"] == 0.25
+    with pytest.raises(ValueError, match="two ignition sites"):
+        po.split_half_burnprob(dirs[:2])
+    table = pd.DataFrame({"ignition_id": list("wwxxyyzz"), "episode_id": ["e0", "e1"] * 4,
+                          "burned_ha": [1, 1, 2, 2, 3, 3, 0, 4]})
+    v = po.size_variance_shares(table)
+    assert v["n_used"] == 7 and v["ignition_id"] == pytest.approx(1.0) and v["episode_id"] < 0.2
+
+
+def test_hauling_class_bins_like_lee_profile():
+    from fb_tools.spread import transmission as tr
+    assert tr.hauling_class(349.9) == "hand" and tr.hauling_class(350.0) == "equipment"   # an edge goes up
+    assert tr.hauling_class(1700.0) == "indirect" and tr.hauling_class(9000.0) == "none"
+    assert tr.hauling_class(np.nan) == "unreached"
+    assert tr.hauling_class([100.0, np.nan, 3500.0]).tolist() == ["hand", "unreached", "none"]
+
+
+def test_show_raster_and_zoom(tmp_path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from fb_tools.utils.plot import show_raster, zoom_to_data
+    toa = np.full((40, 40), np.nan, dtype="float32")
+    toa[10:20, 5:15] = 1440.0
+    _write_run(tmp_path / "r", toa, {"arm": "a"})
+    fig, ax = plt.subplots()
+    im = show_raster(ax, tmp_path / "r" / "time_of_arrival.tif", "days", scale=1 / 1440.0, vmin=0, vmax=2)
+    assert np.nanmax(im.get_array()) == pytest.approx(1.0)
+    zoom_to_data(ax, tmp_path / "r" / "time_of_arrival.tif", margin_cells=2)
+    assert ax.get_xlim() == pytest.approx((35.0, 165.0)) and ax.get_ylim() == pytest.approx((-115.0, 15.0))
+    plt.close(fig)

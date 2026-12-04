@@ -36,7 +36,7 @@ History and decisions: [DEVELOPMENT.md](DEVELOPMENT.md). Install and layout: [RE
 | `spread/fspro_outputs.py` | Daily growth record, domain adequacy | working | `test_fspro_outputs.py` | — |
 | `spread/perimeters.py` | FSPro perimeter growth | broken | — | FSPro perimeter shapefiles cannot be loaded; use `fspro_outputs` |
 | `spread/episodes.py` | Weather episodes for pyretechnics: selection, hourly frames, HRRR wind cubes | prototype | `test_pyre_episodes.py`, `test_hrrr_wind.py` | April–October only; winter and late-October events cannot be run |
-| `spread/pyre_outputs.py` | Per-run summaries, paired differences, ensemble rasters, pruning | prototype | `test_pyre_episodes.py` | No ensemble difference raster or null band yet |
+| `spread/pyre_outputs.py` | Per-run summaries, paired differences, ensemble rasters, pruning | prototype | `test_pyre_episodes.py` | Paired ensemble difference rasters added 2026-12-04, tested on synthetic runs only |
 | `spread/transmission.py` | Treatment shadow, structure blocks, lead time, near-field profile | prototype | `test_pyre_transmission.py` | Shadow cannot follow embers; validated on one fire only |
 | `spread/convert.py` | LCP to pyretechnics layers (`destack_lcp`, `raster_to_layers`) | working | `test_pyre_destack.py`, `test_raster_to_layers.py` | Cell2Fire converters are stubs |
 

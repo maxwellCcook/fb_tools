@@ -110,6 +110,55 @@ def plot_bands(raster, titles=None, cols=3, figsize=None, cmap=None):
     return fig, axes
 
 
+def show_raster(ax, fp, label, *, mask_zero=False, scale=1.0, **imshow_kwargs):
+    """
+    Draw band 1 of a GeoTIFF on ``ax`` in map coordinates, with a colorbar.
+
+    Parameters
+    ----------
+    ax : matplotlib Axes
+    fp : str or Path
+    label : str
+        Colorbar label.
+    mask_zero : bool
+        Blank cells that are not above zero.
+    scale : float
+        Multiplier applied before drawing (``1 / 1440`` shows minutes as days).
+    **imshow_kwargs
+        Passed to ``imshow`` (``cmap``, ``vmin``, ``vmax`` ...).
+
+    Returns
+    -------
+    matplotlib.image.AxesImage
+    """
+    import rasterio
+    import rasterio.plot
+    with rasterio.open(Path(fp)) as src:
+        a = src.read(1).astype("float64") * scale
+        if mask_zero:
+            a = np.where(a > 0, a, np.nan)
+        im = ax.imshow(a, extent=rasterio.plot.plotting_extent(src), **imshow_kwargs)
+    plt.colorbar(im, ax=ax, shrink=0.6, label=label)
+    ax.set_axis_off()
+    return im
+
+
+def zoom_to_data(ax, fp, margin_cells=60):
+    """
+    Limit ``ax`` to the finite cells of a raster plus a margin; does nothing
+    when the raster has no finite cell.
+    """
+    import rasterio
+    with rasterio.open(Path(fp)) as src:
+        rr, cc = np.where(np.isfinite(src.read(1)))
+        if not rr.size:
+            return ax
+        x0, y0 = src.xy(rr.max() + margin_cells, cc.min() - margin_cells)
+        x1, y1 = src.xy(rr.min() - margin_cells, cc.max() + margin_cells)
+    ax.set(xlim=(x0, x1), ylim=(y0, y1))
+    return ax
+
+
 def plot_fm_timeseries(
     df,
     date_col: str = "date",

@@ -652,6 +652,22 @@ def spot_ignition_probability(temperature_c, fm1, *, distance_m=0.0, decay_dista
 
 # ── Campaign table and batch ─────────────────────────────────────────────────
 
+def ignition_id(ign_id):
+    """The run-table id of a sampled site: ``7`` → ``"ign_007"``."""
+    return f"ign_{int(ign_id):03d}"
+
+
+def ignition_paths(sites):
+    """``{ignition_id: footprint_path}`` from a ``sample_density_ignitions`` table (``ign_id``, ``path``)."""
+    missing = {"ign_id", "path"} - set(sites.columns)
+    if missing:
+        raise ValueError(f"ignition table lacks {sorted(missing)}; pass {{ignition_id: footprint_path}} instead")
+    out = {ignition_id(i): str(fp) for i, fp in zip(sites["ign_id"], sites["path"])}
+    if len(out) != len(sites):
+        raise ValueError("ignition table has repeated ign_id values")
+    return out
+
+
 def build_runs(arms, ignitions, episodes, conditions, *, base_seed, out_root, wind_cubes=None):
     """
     One row per realization: every (ignition, episode, condition) crossed with every arm.
@@ -660,8 +676,10 @@ def build_runs(arms, ignitions, episodes, conditions, *, base_seed, out_root, wi
     ----------
     arms : dict
         ``{arm: layers_dir}``.
-    ignitions : dict
-        ``{ignition_id: footprint_path}``.
+    ignitions : dict or DataFrame
+        ``{ignition_id: footprint_path}``, or the table from
+        :func:`~fb_tools.fuelscape.ignitions.sample_density_ignitions`
+        (``ign_id``, ``path``), read as ``ign_<id:03d>``.
     episodes : dict
         ``{episode_id: hourly_frame_csv}`` from :func:`~fb_tools.spread.episodes.write_episode_frames`.
     conditions : dict
@@ -680,6 +698,8 @@ def build_runs(arms, ignitions, episodes, conditions, *, base_seed, out_root, wi
         footprint, episode_csv, wind_cube, out_dir`` plus the condition fields as JSON.
     """
     wind_cubes = wind_cubes or {}
+    if isinstance(ignitions, pd.DataFrame):
+        ignitions = ignition_paths(ignitions)
     for cid, cfg in conditions.items():
         if cfg.get("crown_gate") is None:
             raise ValueError(f"condition {cid!r}: crown_gate is required (0.0 or {STOCK_CROWN_COVER_THRESHOLD}); "

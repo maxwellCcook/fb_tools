@@ -507,6 +507,20 @@ INTENSITY_EDGES_KW_M = (350.0, 1700.0, 3500.0)
 INTENSITY_LABELS = ("hand", "equipment", "indirect", "none")
 
 
+def hauling_class(fireline_intensity, *, edges=INTENSITY_EDGES_KW_M, labels=INTENSITY_LABELS, unreached="unreached"):
+    """
+    Hauling-chart suppression class of a fireline intensity (kW/m).
+
+    A value on an edge belongs to the class above it (350 kW/m is
+    ``"equipment"``), the same binning :func:`lee_profile` uses. NaN gives
+    ``unreached``. Scalars return a string, arrays an object array.
+    """
+    fi = np.asarray(fireline_intensity, dtype="float64")
+    out = np.asarray(labels, dtype=object)[np.digitize(np.nan_to_num(fi), edges)]
+    out = np.where(np.isfinite(fi), out, unreached)
+    return str(out) if out.ndim == 0 else out
+
+
 def _static(s, layers):
     if isinstance(s, dict):
         return s

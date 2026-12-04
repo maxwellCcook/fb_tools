@@ -543,6 +543,197 @@ def aggregate_realizations(run_dirs, out_dir, *, arm=None, weights=None, day_mar
     return paths
 
 
+def aggregate_paired_deltas(run_dirs, out_dir, *, baseline, treated, weights=None, verbose=True):
+    """
+    Ensemble rasters of the paired change between two arms, treated minus baseline.
+
+    Runs are paired on ``(condition_id, ignition_id, episode_id)``; with common
+    random numbers each pair differs only by the treatment, so the difference
+    is taken pair by pair and then averaged — no null band is needed, unlike
+    :func:`fb_tools.spread.bp.aggregate_ignition_bp`.
+
+    Parameters
+    ----------
+    run_dirs : iterable of Path
+        Realization directories holding both arms (other arms are ignored).
+    out_dir : Path
+    baseline, treated : str
+        Arm names.
+    weights : dict or pandas.Series, optional
+        ``{ignition_id: w_i}``, as in :func:`aggregate_realizations`.
+
+    Returns
+    -------
+    dict
+        ``{name: Path}``: ``DeltaBurnProb`` (change in the share of fires that
+        burned the cell; negative = the treatment lowered it; equals
+        ``InducedProb − PreventedProb``), ``PreventedProb`` (burned in the
+        baseline run only), ``InducedProb`` (burned in the treated run only),
+        ``DeltaArrival`` (**hours**, mean over pairs where both arms burned the
+        cell; positive = delayed; NaN where no pair did) and ``n_both`` (count
+        of those pairs). Delta rasters carry the ``DELTA_SIGN`` tag. A run's
+        own ignition footprint holds no arrival time in either arm, so it
+        contributes 0.
+
+    Raises
+    ------
+    ValueError
+        If no run pairs across the two arms, or a pair is not on one grid.
+    """
+    from .bp import DELTA_SIGN
+    run_dirs = [Path(p) for p in run_dirs]
+    by_arm = {baseline: {}, treated: {}}
+    for rd in run_dirs:
+        m = json.loads((rd / "manifest.json").read_text())
+        if m.get("arm") in by_arm:
+            by_arm[m["arm"]][tuple(m.get(k) for k in PAIR_KEY)] = rd
+    keys = sorted(set(by_arm[baseline]) & set(by_arm[treated]), key=str)
+    if not keys:
+        raise ValueError(f"no run pairs across arms {baseline!r} and {treated!r} on {PAIR_KEY}")
+    n_unpaired = len(by_arm[baseline]) + len(by_arm[treated]) - 2 * len(keys)
+    w_pair, w_total = _run_weights(weights, [k[PAIR_KEY.index("ignition_id")] for k in keys])
+
+    sums = ref = None
+    for key, w in zip(keys, w_pair):
+        rb = read_realization(by_arm[baseline][key], layers=["time_of_arrival"])
+        rt = read_realization(by_arm[treated][key], layers=["time_of_arrival"])
+        if sums is None:
+            ref = rb
+            z = lambda dt: np.zeros(rb["shape"], dtype=dt)       # noqa: E731
+            sums = {"prev": z("float64"), "ind": z("float64"), "dt": z("float64"), "w_both": z("float64"),
+                    "n_both": z("int32")}
+        for r, rd in ((rb, by_arm[baseline][key]), (rt, by_arm[treated][key])):
+            assert_same_grid(ref, r, label=str(rd))
+        tb, tt = rb["time_of_arrival"], rt["time_of_arrival"]
+        b, t = np.isfinite(tb), np.isfinite(tt)
+        both = b & t
+        sums["prev"] += w * (b & ~t)
+        sums["ind"] += w * (t & ~b)
+        sums["dt"][both] += w * (tt[both].astype("float64") - tb[both]) / 60.0
+        sums["w_both"] += w * both
+        sums["n_both"] += both
+
+    with np.errstate(invalid="ignore", divide="ignore"):
+        rasters = {
+            "DeltaBurnProb": ((sums["ind"] - sums["prev"]) / w_total).astype("float32"),
+            "PreventedProb": (sums["prev"] / w_total).astype("float32"),
+            "InducedProb": (sums["ind"] / w_total).astype("float32"),
+            "DeltaArrival": np.where(sums["w_both"] > 0, sums["dt"] / sums["w_both"], np.nan).astype("float32"),
+            "n_both": sums["n_both"],
+        }
+    out_dir = Path(out_dir)
+    tags = {"DELTA_SIGN": DELTA_SIGN, "baseline": str(baseline), "treated": str(treated), "n_pairs": str(len(keys))}
+    paths = {name: write_geotiff(out_dir / f"{name}.tif", a, transform=ref["transform"], crs=ref["crs"],
+                                 nodata=None if a.dtype.kind == "i" else np.nan, tags=tags)
+             for name, a in rasters.items()}
+    if verbose:
+        print(f"[aggregate_paired_deltas] {len(keys)} pairs ({treated} − {baseline})"
+              f"{'' if weights is None else ', weighted'}"
+              f"{f', {n_unpaired} unpaired run(s) left out' if n_unpaired else ''} -> {out_dir}")
+    return paths
+
+
+def burned_perimeter(run_dirs):
+    """
+    Outline of everything any of the runs burned.
+
+    Returns
+    -------
+    (shapely geometry, CRS)
+        Union of the burned cells of all ``run_dirs`` as polygons on the run
+        grid (``None`` geometry if nothing burned), and the grid's CRS.
+    """
+    from rasterio.features import shapes
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+    burned = ref = None
+    for rd in run_dirs:
+        r = read_realization(rd, layers=["time_of_arrival"])
+        if ref is None:
+            ref, burned = r, np.zeros(r["shape"], dtype=bool)
+        else:
+            assert_same_grid(ref, r, label=str(rd))
+        burned |= np.isfinite(r["time_of_arrival"])
+    if ref is None:
+        raise ValueError("burned_perimeter needs at least one run directory")
+    polys = [shape(g) for g, _ in shapes(burned.astype("uint8"), mask=burned, transform=ref["transform"])]
+    return (unary_union(polys) if polys else None), ref["crs"]
+
+
+def split_half_burnprob(run_dirs, *, seed=0):
+    """
+    Split-half check of an ensemble's burn probability: is it converged?
+
+    Ignition sites are split at random into two halves (all runs of a site stay
+    together) and burn probability is taken in each.
+
+    Returns
+    -------
+    dict
+        ``bp_a``, ``bp_b`` (2-D float32), ``abs_diff`` (1-D, cells burned in
+        either half), ``p90_abs_diff``, ``median_bp`` (over the same cells) and
+        ``n_sites`` ``(a, b)``. A ``p90_abs_diff`` near ``median_bp`` means the
+        surface is still mostly sampling noise.
+
+    Raises
+    ------
+    ValueError
+        With fewer than two ignition sites.
+    """
+    run_dirs = [Path(p) for p in run_dirs]
+    ids = [json.loads((rd / "manifest.json").read_text()).get("ignition_id") for rd in run_dirs]
+    sites = sorted({str(i) for i in ids})
+    if len(sites) < 2:
+        raise ValueError("split_half_burnprob needs runs from at least two ignition sites")
+    half = set(np.random.default_rng(seed).choice(sites, len(sites) // 2, replace=False))
+    acc, n, ref = {}, {"a": 0, "b": 0}, None
+    for rd, i in zip(run_dirs, ids):
+        r = read_realization(rd, layers=["time_of_arrival"])
+        if ref is None:
+            ref = r
+            acc = {k: np.zeros(r["shape"], dtype="float64") for k in n}
+        else:
+            assert_same_grid(ref, r, label=str(rd))
+        k = "a" if str(i) in half else "b"
+        acc[k] += np.isfinite(r["time_of_arrival"])
+        n[k] += 1
+    bp = {k: (acc[k] / n[k]).astype("float32") for k in n}
+    either = (bp["a"] > 0) | (bp["b"] > 0)
+    diff = np.abs(bp["a"] - bp["b"])[either]
+    return {"bp_a": bp["a"], "bp_b": bp["b"], "abs_diff": diff,
+            "p90_abs_diff": float(np.quantile(diff, 0.9)) if diff.size else np.nan,
+            "median_bp": float(np.median((bp["a"][either] + bp["b"][either]) / 2.0)) if diff.size else np.nan,
+            "n_sites": (len(half), len(sites) - len(half))}
+
+
+def size_variance_shares(table, *, value="burned_ha", by=("ignition_id", "episode_id")):
+    """
+    Share of the variance of log fire size explained by each factor alone.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        One row per run with ``value`` and the ``by`` columns
+        (``summarize_runs`` or ``edge_contact`` output).
+    value : str
+    by : tuple of str
+
+    Returns
+    -------
+    dict
+        ``{factor: share}`` — between-group sum of squares over the total, on
+        ``log(value)``. Each is a one-way share; they need not sum to 1. Runs
+        with ``value <= 0`` are left out (``n_used`` reports how many remain).
+    """
+    t = table[table[value] > 0]
+    y = np.log(t[value].astype("float64"))
+    ss = float(((y - y.mean()) ** 2).sum())
+    out = {f: float(((y.groupby(t[f]).transform("mean") - y.mean()) ** 2).sum() / ss) if ss > 0 else np.nan
+           for f in by}
+    out["n_used"] = int(len(t))
+    return out
+
+
 def edge_contact(run_dirs, *, edge_cells=3):
     """
     When each realization first touched the domain edge — the domain-adequacy

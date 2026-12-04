@@ -581,6 +581,51 @@ def load_wind_cube(path):
                 "source": str(z["source"]), "n_hrrr_cells": int(z["n_hrrr_cells"])}
 
 
+def episode_wind_cubes(frames, layers_dir, out_dir, *, n_threads=2, cache_dir=None, verbose=True):
+    """
+    One HRRR wind cube per episode frame, on a landscape's grid.
+
+    Wraps :func:`layer_bounds_lonlat` → :func:`~fb_tools.weather.hrrr.fetch_hrrr_wind_grid`
+    → :func:`episode_wind_cube` → :func:`write_wind_cube`.
+
+    Parameters
+    ----------
+    frames : dict
+        ``{episode_id: hourly_frame_csv}`` from :func:`write_episode_frames`.
+    layers_dir : Path
+        ``destack_lcp`` layer set; its ``slope.tif`` gives the grid.
+    out_dir : Path
+    n_threads : int
+    cache_dir : Path, optional
+        HRRR GRIB cache; default :func:`~fb_tools.weather.hrrr.default_hrrr_cache`.
+
+    Returns
+    -------
+    dict
+        ``{episode_id: Path}`` for ``build_runs(wind_cubes=...)``. A cube is named
+        ``<episode_id>_<first day>_<n>d_wind.npz`` (``<n>h`` for a part day) and
+        reused when it exists, so a re-selected episode id never reuses another
+        date's or duration's cube.
+    """
+    import rasterio
+    from ..weather import hrrr
+    with rasterio.open(Path(layers_dir) / "slope.tif") as src:
+        transform, crs, shape = src.transform, src.crs, src.shape
+    bounds = None
+    out_dir = Path(out_dir)
+    cubes = {}
+    for eid, fp in frames.items():
+        times = pd.read_csv(fp, parse_dates=["datetime_utc"]).datetime_utc
+        span = f"{len(times) // 24}d" if len(times) % 24 == 0 else f"{len(times)}h"
+        cube_fp = out_dir / f"{eid}_{times.iloc[0]:%Y%m%d}_{span}_wind.npz"
+        if not cube_fp.exists():
+            bounds = bounds or layer_bounds_lonlat(layers_dir)
+            grid = hrrr.fetch_hrrr_wind_grid(times, bounds, cache_dir, n_threads=n_threads, verbose=verbose)
+            write_wind_cube(cube_fp, episode_wind_cube(grid, transform, crs, shape))
+        cubes[eid] = cube_fp
+    return cubes
+
+
 def wind_cube_summary(cube):
     """Per-hour domain mean / max speed (km/h) and vector-mean direction of a wind cube, for plots."""
     ws = cube["wind_speed_10m"]

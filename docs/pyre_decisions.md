@@ -630,3 +630,59 @@ the engine's `order_frontier_cells` → `score_frontier_cells` → `select_front
   written before today holds rounded values until rebuilt. Test:
   `test_summaries_are_not_rounded_before_differencing`. **Audit item 2 is closed.**
 
+## 2026-12-04 (pyretechnics upgrade test, 2026.8.10+cfri1 vs 2026.11.20)
+
+- **How.** 2026.11.20 installed with `pip install --no-deps --target ~/fb_scratch/pyre_upgrade_test/site_2026_11_20`
+  and put on `PYTHONPATH` for the test only; `fb_pyre` still holds the pinned CFRI build. Script:
+  `code/dev/pyre/u1_upgrade_reference.py` (six homogeneous 240×240 @ 30 m burns, 3 h, 25 km/h, stock gate 0.4:
+  GR2, SH5, TU5 at CC 0.25 and 0.60, TU5 on a 0.3 slope, TU5 spotting across a 3-cell barrier at seed 11).
+- **Spread is byte-identical.** Every output layer of every case matches between the two builds
+  (`--compare`), spotting included. The upstream fix ("under-predicted directional spread, intensity, flame
+  length, up to 2×") is in `calc_surface_/crown_fire_behavior_in_direction`: called directly with eccentricity
+  0.9 it returns 2.75 → 7.41 at 45° and 1.00 → 2.29 at 90° off the heading (head and backing unchanged). The
+  level-set spread calls it only along the heading (new ignitions); the front uses its own elliptical terms.
+  **So nothing produced by `run_realization` changes.** What would: `burn_landscape(azimuth=...)`
+  (`burn_all_cells_toward_azimuth`) off the heading — 01f's potential map is head fire (`azimuth=None`), unaffected.
+  Also changed upstream: crown fire type is no longer re-tested against the critical rate off the heading
+  (same function, same reach).
+- **API.** With the version pin lifted, 36 engine/runner/stepped tests pass on 2026.11.20; the two failures are the
+  pin assertion and the worker-pool test (child processes re-import with the pin). The stock build has no settable
+  crown gate, so the 8 patched-gate tests skip and production gate 0.0 cannot run until `build_patched_engine.py`
+  is re-applied (`crown_fire.py` changed around the patch site).
+- **License.** 2026.11.20 is dual-licensed: a no-fee Community License for noncommercial, research, educational,
+  governmental and nonprofit use, and a Commercial License otherwise (`LICENSE.md` in the dist-info). Whether
+  COSWAP work sits inside the Community License is Max's call, not settled here.
+- **Not tested**: heterogeneous terrain or fuels, time-varying weather, 3-D wind cubes, the stepped/suppression
+  path beyond the unit tests, gate 0.0, and run time at production size.
+- **Decided (Max, 2026-12-04): keep the pin at 2026.8.10+cfri1.** No spread result changes, and moving costs a
+  re-patch of the crown gate and a license change. Revisit if `burn_landscape(azimuth=)` is used off the heading
+  or a later release changes the spread path; rerun `u1_upgrade_reference.py` against it first.
+
+## 2026-12-04 (one ensemble aggregator, Max)
+
+- **Decided: keep two aggregators, add the pyretechnics paired delta.** `bp.aggregate_ignition_bp` (FSPro: one
+  0–1 probability raster per ignition, statistical pairing, null band) and `aggregate_realizations` (one arrival
+  raster per run) stay separate; they share the weight resolver and the sign. Not merged: the inputs and the
+  pairing differ, and a merged call would move both call sites for no new product.
+- **New: `pyre_outputs.aggregate_paired_deltas(run_dirs, out_dir, baseline=, treated=, weights=)`.** Runs are
+  paired on `PAIR_KEY`, differenced pair by pair, then averaged (design weights as in `aggregate_realizations`).
+  Writes `DeltaBurnProb` (= `InducedProb − PreventedProb`), `PreventedProb`, `InducedProb`, `DeltaArrival`
+  (**hours**, pairs where both arms burned the cell; NaN elsewhere) and `n_both`; delta rasters carry `DELTA_SIGN`
+  and the arm names. Unpaired runs are left out with a printed count; no pairs raises. No standard-deviation
+  raster yet — with exact pairing the spread across pairs is real variation, not noise, and nothing asks for it.
+  Test: `test_aggregate_paired_deltas` (synthetic runs only; not yet run on a real two-arm ensemble).
+
+## 2026-12-04 (notebook glue into the package)
+
+- **Moved out of 01f**, each with an engine-free test:
+  `episodes.episode_wind_cubes(frames, layers_dir, out_dir)` (bounds → HRRR fetch → cube → `.npz`, one per frame,
+  named `<episode>_<first day>_<n>d_wind.npz` and reused); `build_runs(ignitions=<sample_density_ignitions table>)`
+  with `pyre.ignition_id` / `ignition_paths`; `pyre_outputs.burned_perimeter` (outline of what any run burned),
+  `split_half_burnprob` (sites split in two, in memory — no `half_A`/`half_B` folders), `size_variance_shares`;
+  `transmission.hauling_class`; `utils.plot.show_raster` / `zoom_to_data`.
+- **Two numbers move.** `hauling_class` bins as `lee_profile` does (`np.digitize`): a value exactly on 350, 1,700
+  or 3,500 kW/m now goes to the class **above** (the notebook's `searchsorted` put it below).
+  `size_variance_shares` leaves out runs with zero burned area; the notebook took `log(0)`.
+- **Left in the notebook**: the fuel-break arm build-and-cache loop (§5b), the named-fire episode set-up, and
+  per-arm `adjustments` through `build_runs` (2-D arrays do not pass `json.dumps`). 01f was edited, not re-run.
+

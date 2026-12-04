@@ -129,8 +129,11 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
 3. Minor fixes found in the audit. **Done 2026-12-03.**
 4. pyretechnics upgrade test (2026.8.10 → 2026.11.20) in the existing `fb_pyre` environment, on a small
    reference case. The 2026.10.20 release corrects under-predicted spread and intensity and changes the license.
-5. Clean-up: ~~one raster writer~~, ~~one mask rasterizer~~ (2026-12-03); an engine-neutral core, one ensemble
-   aggregator *(decision)*, notebook glue moved into the package.
+   **Tested 2026-12-04** in a side folder (`fb_pyre` untouched): spread output is byte-identical on six reference
+   burns; the fix only reaches off-heading `burn_landscape(azimuth=)`. **Pin kept** (Max, 2026-12-04).
+5. Clean-up: ~~one raster writer~~, ~~one mask rasterizer~~ (2026-12-03); ~~one ensemble aggregator~~ (two kept; `aggregate_paired_deltas`
+   added for pyretechnics, 2026-12-04); ~~notebook glue moved into the package~~ (2026-12-04; the
+   §5b arm-build loop and per-arm adjustments are still in 01f); an engine-neutral core.
 6. Year-round weather record: full-calendar GridMET ERC and RTMA months 11–03 *(exports by Max; notebooks 00a/00b
    set up for them 2026-11-30)*, a
    calendar-day episode path, QC of winter fuel moisture.

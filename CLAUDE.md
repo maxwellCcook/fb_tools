@@ -96,7 +96,7 @@ what is logged there.
   events ≥ 1,620 ha/day; the lookup `fb_tools/data/fast_fires_fired_v2025var.csv` ships with the package, rebuild it with
   `build_fast_fires_table` on a new FIRED release) or a named event — and a
   `rank` — seeded random (default) or top-n by `erc_day1`/`erc_mean`),
-  `spread/pyre_outputs.py` (`summarize_realization`, `paired_deltas`, `suppression_summary`/`_batch`, `aggregate_realizations`,
+  `spread/pyre_outputs.py` (`summarize_realization`, `paired_deltas`, `suppression_summary`/`_batch`, `aggregate_realizations`, `aggregate_paired_deltas` (per-pair ΔBurnProb, prevented/induced shares, Δ arrival in hours),
   `firebrand_production`, `edge_contact`, `prune_realizations` — drops per-run rasters once summaries and ensemble rasters are written), `spread/transmission.py` (`structure_blocks`, `treatment_shadow`,
   `realization_transmission`, `summarize_blocks`, `shadow_probability` — the location product: share of the
   fire reaching each cell that passed through a treatment, MFD-weighted, one triangular solve; and the
@@ -139,7 +139,8 @@ what is logged there.
 - **Scratch**: `~/fb_scratch/{coswap_pyre,pyre_example}` (`$FB_PYRE_SCRATCH`); only ensemble products go to Box.
 - **Shared helpers, defined once**: `hrrr.uv_to_speed_dir` (met FROM; m/s, km/h, mph), `hrrr.longest_true_run`,
   `pyre_outputs.REALIZATION_LAYERS`, `utils.geo.rasterize_mask`, `utils.io.write_geotiff` (every single-band
-  GeoTIFF write), `pyre_outputs.PAIR_KEY`, `hrrr.speed_dir_to_uv`, `utils.units` (`ACRE_M2`, `MS_TO_MPH`). Do not re-derive these inline.
+  GeoTIFF write), `pyre_outputs.PAIR_KEY`, `hrrr.speed_dir_to_uv`, `episodes.episode_wind_cubes` (frames → cubes), `transmission.hauling_class`,
+  `pyre.ignition_id`, `utils.plot.show_raster` / `zoom_to_data`, `utils.units` (`ACRE_M2`, `MS_TO_MPH`). Do not re-derive these inline.
 - **Diagnostics** (`code/dev/pyre/`): `g0`–`g1c` crown/units checks, `b1`–`b3` benchmark and
   spotting variance, `build_patched_engine.py`, `pyre_source.py` (pure-Python engine for cfunc access).
 - **Tests**: `test_pyre_destack.py`, `test_pyre_episodes.py`, `test_pyre_transmission.py`, `test_raster_to_layers.py` (engine-free, run in

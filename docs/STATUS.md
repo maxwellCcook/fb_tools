@@ -10,7 +10,7 @@ History and decisions: [DEVELOPMENT.md](DEVELOPMENT.md). Install and layout: [RE
 
 | Module | Does | State | Tests | Known gaps |
 |---|---|---|---|---|
-| `models/flammap.py`, `scenarios.py` | FlamMap batch runs from scenario tables (Windows VM) | working | `test_wind_sweep.py` | — |
+| `models/flammap.py`, `scenarios.py` | FlamMap batch runs from scenario tables (Windows VM); gridded (WindNinja) winds with optional diurnal slope winds via `base.gridded_winds_block` | working | `test_wind_sweep.py`, `test_flammap_gridded_winds.py` | — |
 | `models/mtt.py` | Minimum travel time runs (Windows VM) | partial | — | Not run end to end on the VM as of 2026-08; not rechecked since |
 | `models/fspro.py`, `fspro_validate.py`, `container.py` | FSPro inputs, validation, N-arm counterfactual experiments, batch runs (Windows VM) | working | `test_fspro_*.py`, `test_experiment_api.py`, `test_current_erc.py`, `test_erc_classes.py` | Runs are not exactly paired (seed reaches spotting only), so every difference needs a null band. Analysis layer beyond pre-flight (transmission matrix, exposure) not built. Runtime grid and footprint-size experiments not run |
 | `models/pyre.py` | pyretechnics spread runs: one realization, stepped runs with a containment rule, paired batches (`fb_pyre` env, Mac or Linux) | prototype | `test_pyre_engine.py`, `test_pyre_runner.py`, `test_pyre_stepped.py` | Pinned to 2026.8.10 (CFRI build); upgrade to 2026.11.20 untested. Audit in progress — see DEVELOPMENT.md |
@@ -46,6 +46,7 @@ History and decisions: [DEVELOPMENT.md](DEVELOPMENT.md). Install and layout: [RE
 |---|---|---|---|---|
 | `weather/gridmet.py` | ERC climatology, ERC classes, FSPro and FlamMap weather inputs | working | `test_erc_classes.py`, `test_current_erc.py` | Source export is April–October, 2008–2022 |
 | `weather/rtma.py`, `nfdrs.py`, `fm_scenario.py` | Hourly RTMA to dead and live fuel moisture; scenario fuel moistures | working | `test_rtma_load.py`, `test_fm_timeseries.py` | Months 04–10 only; live fuel moisture is scaled from dead, not measured |
+| `weather/nfdrs78.py` | NFDRS 1978 daily fuel moisture, live fuels and ERC as FireFamilyPlus 5 computes them; sits beside `nfdrs.py` without changing it | working | `test_nfdrs78.py` | Not yet used by the scenario or FSPro builders |
 | `weather/hrrr.py` | HRRR fire-hour wind tables; per-episode 3-D wind cubes | working | `test_wind_cells.py`, `test_hrrr_wind.py` | Archive reliable from 2016. Wind components are not rotated from the model grid (open question) |
 
 ## Suppression, active fire, analysis

@@ -202,6 +202,7 @@ def tiny_fod_gpkg(tmp_path):
             "FOD_ID": range(len(rows)),
             "FIRE_YEAR": [r[2] for r in rows],
             "DISCOVERY_DATE": "2000-01-01",
+            "DISCOVERY_DOY": 2,
             "FIRE_SIZE": 1.0,
             "FIRE_NAME": "x",
             "FIRE_SIZE_CLASS": [r[3] for r in rows],
@@ -222,6 +223,11 @@ def test_load_fod_maps_causes_and_clips_to_aoi(tiny_fod_gpkg):
     gdf = load_fod(tiny_fod_gpkg, aoi=aoi, buffer_m=1000)
     assert len(gdf) == 3
     assert sorted(gdf["cause"]) == ["human", "natural", "unknown"]
+
+
+def test_load_fod_reads_the_discovery_day_of_year(tiny_fod_gpkg):
+    # dates_from_fod needs it: the DISCOVERY_DATE text is a day early for most records
+    assert "DISCOVERY_DOY" in load_fod(tiny_fod_gpkg).columns
 
 
 def test_load_fod_filters_years_and_sizes(tiny_fod_gpkg):

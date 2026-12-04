@@ -11,6 +11,7 @@ Engine-free: nothing here imports pyretechnics, so it runs and tests in the
 ``fb_tools`` env.
 """
 
+import warnings
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -257,6 +258,32 @@ def dates_from_fast_fires(table=FAST_FIRES_CSV, *, geom=None, bbox=None, days_be
     return t[["date", "fired_id", "mx_grw_dte", "mx_grw_ha", "tot_ar_ha"]].sort_values("date").reset_index(drop=True)
 
 
+def fod_discovery_dates(fod):
+    """
+    Discovery date of each FPA-FOD record, from ``FIRE_YEAR`` + ``DISCOVERY_DOY``.
+
+    The ``DISCOVERY_DATE`` text field is one day earlier than the day-of-year field for
+    about three quarters of records (FPA_FOD_20260615: 55,877 of 75,590 class D+ fires,
+    never any other offset), and the day-of-year is the one that matches the known
+    start dates (Cameron Peak 2020-08-13, East Troublesome 2020-10-14). So the date is
+    built from year + day-of-year; the text field is used, with a warning, only when
+    ``DISCOVERY_DOY`` is absent.
+
+    Returns
+    -------
+    pandas.Series of datetime64 (midnight), indexed like ``fod``.
+    """
+    if {"FIRE_YEAR", "DISCOVERY_DOY"} <= set(fod.columns):
+        year = pd.to_numeric(fod["FIRE_YEAR"], errors="coerce")
+        doy = pd.to_numeric(fod["DISCOVERY_DOY"], errors="coerce")
+        start = pd.to_datetime(year.astype("Int64").astype("string"), format="%Y", errors="coerce")
+        return (start + pd.to_timedelta(doy - 1, unit="D")).dt.normalize()
+    warnings.warn("FPA-FOD records have no FIRE_YEAR + DISCOVERY_DOY: falling back to the DISCOVERY_DATE "
+                  "text, which is one day early for most records. Read DISCOVERY_DOY (load_fod does).",
+                  stacklevel=3)
+    return pd.to_datetime(fod["DISCOVERY_DATE"]).dt.normalize()
+
+
 def dates_from_fod(fod_gdf, *, min_class="D"):
     """
     Discovery dates of large fires, as an episode pool for :func:`select_episodes`.
@@ -264,7 +291,7 @@ def dates_from_fod(fod_gdf, *, min_class="D"):
     Parameters
     ----------
     fod_gdf : GeoDataFrame
-        FPA-FOD records (``DISCOVERY_DATE``, ``FIRE_SIZE_CLASS``, ``FIRE_SIZE``,
+        FPA-FOD records (``FIRE_YEAR``, ``DISCOVERY_DOY``, ``FIRE_SIZE_CLASS``, ``FIRE_SIZE``,
         ``FIRE_NAME``), already restricted to the area of interest.
     min_class : str
         Smallest size class kept (``"D"`` = 100 ac+).
@@ -276,7 +303,7 @@ def dates_from_fod(fod_gdf, *, min_class="D"):
         that day). Pass ``dates=pool.date``.
     """
     f = fod_gdf[fod_gdf["FIRE_SIZE_CLASS"] >= min_class].copy()
-    f["date"] = pd.to_datetime(f["DISCOVERY_DATE"]).dt.normalize()
+    f["date"] = fod_discovery_dates(f)        # year + day-of-year, not the DISCOVERY_DATE text
     f = f.sort_values("FIRE_SIZE", ascending=False)
     g = f.groupby("date").agg(n_fires=("FIRE_SIZE", "size"), largest_ac=("FIRE_SIZE", "max"),
                              fire_name=("FIRE_NAME", "first")).reset_index().sort_values("date")

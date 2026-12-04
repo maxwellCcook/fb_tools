@@ -227,3 +227,34 @@ def test_load_wind_cube_refuses_a_cube_built_before_the_rotation_fix(tmp_path):
     with pytest.raises(ValueError, match="unrotated"):
         ep.load_wind_cube(ep.write_wind_cube(tmp_path / "old.npz", cube))
     assert ep.load_wind_cube(ep.write_wind_cube(tmp_path / "new.npz", {**cube, "source": ep.WIND_CUBE_SOURCE}))["source"] == ep.WIND_CUBE_SOURCE
+
+
+# ── fire-point sampling (2026-12-04) ─────────────────────────────────────────
+
+def test_unit_xyz_nearest_is_by_true_distance():
+    """At 60N a cell 0.9 deg east (50 km) is nearer than one 0.6 deg north (67 km); degree distance says the reverse."""
+    from scipy.spatial import cKDTree
+    cells = hrrr._unit_xyz([60.0, 60.6], [0.9, 0.0])
+    assert cKDTree(cells).query(hrrr._unit_xyz([60.0], [0.0]))[1][0] == 0
+    assert cKDTree(cells).query(hrrr._unit_xyz([60.0], [360.0]))[1][0] == 0      # 0-360 and -180-180 agree
+
+
+def _fires(lat, lon):
+    import geopandas as gpd
+    return gpd.GeoDataFrame({"DISCOVERY_DATE": ["2020-08-14"], "pyrome": [46]},
+                            geometry=gpd.points_from_xy([float(lon.mean()) - 360.0], [float(lat.mean())]), crs="EPSG:4326")
+
+
+def test_fire_point_fetch_skips_a_missing_hour_only(fake_uv10, monkeypatch, tmp_path):
+    lat, lon = _fake_grid()
+    fake_uv10.add(pd.Timestamp("2020-08-14 20:00"))
+    df = hrrr.fetch_hrrr_winds_at_fires(_fires(lat, lon), n_days=1, date_col="DISCOVERY_DATE", pyrome_col="pyrome",
+                                        cache_dir=tmp_path, k_neighbors=1)
+    assert sorted(df.utc_hour) == [19, 21, 22]                                  # the missing hour is skipped
+
+    def _refused(dt, cache_dir, **kw):
+        raise PermissionError("403")
+    monkeypatch.setattr(hrrr, "hrrr_uv10", _refused)
+    with pytest.raises(PermissionError):                                         # anything else stops the run
+        hrrr.fetch_hrrr_winds_at_fires(_fires(lat, lon), n_days=1, date_col="DISCOVERY_DATE", pyrome_col="pyrome",
+                                       cache_dir=tmp_path, k_neighbors=1)

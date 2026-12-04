@@ -19,6 +19,18 @@ Detailed logs kept separately:
 - Ensemble products and ignition folders are named by `EP_TAG` / `IGN_TAG`; wind cubes carry their length.
 - On this landscape the `"fod"` and `"fast_fires"` pools hold 2 and 0 seven-day windows at p97 since 2016.
 
+**2026-12-04 — HRRR clean-up**
+- `hrrr-point-sampling` (another session: `sample_hrrr_at_points`, `summarise_wind_windows`, gust, forecast-hour
+  fill) brought into `pyre-transmission`.
+- `fetch_hrrr_winds_at_fires` finds nearest cells by great-circle distance (`_unit_xyz`, shared with the point
+  sampler). It searched in degrees, which at 40°N stretches east–west about 30% and skewed the 3×3
+  neighbourhood. Decided by Max; wind tables built before this differ slightly and need rebuilding anyway after
+  the rotation fix.
+- The same function skips only an hour missing from the archive; any other failure raises (Max). It used to
+  skip on every exception.
+- `fetch_hrrr_wind_grid` crops each hour to the box as it is read. It held every hour's CONUS arrays (about
+  45 MB an hour, 15 GB for a 14-day episode) until the end. Output unchanged.
+
 **2026-12-03 — branches consolidated, clean-up started**
 - `fod-discovery-doy`, `flammap-gridded-winds` and the NFDRS78 branch merged into `pyre-transmission`.
 - One single-band GeoTIFF writer, `utils.io.write_geotiff` (tiled DEFLATE via `raster_write_kwargs`), replaces

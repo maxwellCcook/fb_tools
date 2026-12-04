@@ -176,18 +176,10 @@ def _extract_uv(ds) -> tuple[np.ndarray, np.ndarray]:
     return ds[u_var].values, ds[v_var].values
 
 
-def _build_kd_tree(lat2d: np.ndarray, lon2d: np.ndarray):
-    """
-    Build a scipy cKDTree from a 2D lat/lon grid.
-
-    HRRR longitude may be 0–360; converts to -180/180 before building
-    so fire point coordinates (WGS84, -180/180) match correctly.
-    """
-    from scipy.spatial import cKDTree
-    # Normalise longitude to -180/180
-    lon_180 = (lon2d + 180) % 360 - 180
-    coords = np.column_stack([lat2d.ravel(), lon_180.ravel()])
-    return cKDTree(coords), lon_180.ravel()
+def _unit_xyz(lat, lon) -> np.ndarray:
+    """Points on the unit sphere, so nearest-neighbour search is by true distance (degrees are not)."""
+    la, lo = np.radians(np.asarray(lat, dtype="float64")).ravel(), np.radians(np.asarray(lon, dtype="float64")).ravel()
+    return np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
 
 
 # ── Public API ─────────────────────────────────────────────────────────────────
@@ -206,7 +198,10 @@ def fetch_hrrr_winds_at_fires(
 
     For each unique (date, UTC-hour) across all fires + n_days window,
     downloads one HRRR analysis file and extracts U/V at all active fire
-    point locations in a single KD-tree lookup.
+    point locations in a single KD-tree lookup. Nearest cells are found by
+    true (great-circle) distance. An hour missing from the archive is skipped
+    and counted; any other failure (refused request, unreadable file) raises,
+    and a rerun resumes from the cache.
 
     Parameters
     ----------
@@ -252,6 +247,8 @@ def fetch_hrrr_winds_at_fires(
     RuntimeError
         If no wind records could be extracted (all downloads failed).
     """
+    from scipy.spatial import cKDTree
+
     if fire_hours_utc is None:
         fire_hours_utc = [19, 20, 21, 22]
 
@@ -292,7 +289,6 @@ def fetch_hrrr_winds_at_fires(
     cache_dir = Path(cache_dir) if cache_dir is not None else default_hrrr_cache()
 
     kd_tree = None
-    lon_flat = None
     records: list[dict] = []
     n_skip = 0
 
@@ -302,7 +298,7 @@ def fetch_hrrr_winds_at_fires(
 
         try:
             grid = hrrr_uv10(dt_str, cache_dir)
-        except Exception as exc:
+        except FileNotFoundError as exc:          # a missing hour; any other failure stops the run
             n_skip += 1
             if n_skip <= 10 or n_skip % 50 == 0:
                 print(f"  [{i+1}/{len(unique_pairs)}] SKIP {dt_str}: {exc}")
@@ -315,8 +311,7 @@ def fetch_hrrr_winds_at_fires(
         if kd_tree is None:
             hrrr_lats = grid["lat"]
             hrrr_lons = grid["lon"]
-            kd_tree, lon_flat = _build_kd_tree(hrrr_lats, hrrr_lons)
-            lat_flat = hrrr_lats.ravel()
+            kd_tree = cKDTree(_unit_xyz(hrrr_lats, hrrr_lons))
             print(f"  HRRR grid shape: {hrrr_lats.shape} ({hrrr_lats.size:,} grid points)")
 
         # Extract U and V; lookup fire points
@@ -332,9 +327,7 @@ def fetch_hrrr_winds_at_fires(
         # k=1: single nearest point (original behaviour).
         # k=9: 3×3 neighbourhood (~9×9 km at 3 km HRRR resolution) —
         #   multiplies observations by k with no additional downloads.
-        _, grid_idx = kd_tree.query(
-            np.column_stack([query_lats, query_lons]), k=k_neighbors
-        )
+        _, grid_idx = kd_tree.query(_unit_xyz(query_lats, query_lons), k=k_neighbors)
         # Ensure shape is always (n_fires, k_neighbors) even when k=1
         if k_neighbors == 1:
             grid_idx = grid_idx[:, np.newaxis]
@@ -1147,41 +1140,46 @@ def fetch_hrrr_wind_grid(times, bounds_lonlat, cache_dir=None, *, n_threads: int
         ``lon`` in −180..180; ``times``; ``missing`` (list of interpolated hours).
     """
     from concurrent.futures import ThreadPoolExecutor
+    from threading import Lock
 
     times = pd.DatetimeIndex(times)
     if times.min() < HRRR_ARCHIVE_START:
         raise ValueError(f"HRRR archive starts {HRRR_ARCHIVE_START.date()}; asked for {times.min()}")
 
+    min_lon, min_lat, max_lon, max_lat = bounds_lonlat
+    box, lock = {}, Lock()          # the crop window, set from the first hour read (the grid is fixed)
+
     def one(t):
+        """One hour cropped to the box, so the CONUS arrays (about 45 MB an hour) are not all held at once."""
         try:
-            return t, hrrr_uv10(t, cache_dir)
+            g = hrrr_uv10(t, cache_dir)
         except FileNotFoundError:
             return t, None
+        with lock:
+            if not box:
+                lon = ((g["lon"] + 180.0) % 360.0) - 180.0
+                inside = (lon >= min_lon) & (lon <= max_lon) & (g["lat"] >= min_lat) & (g["lat"] <= max_lat)
+                if not inside.any():
+                    raise ValueError(f"No HRRR cells inside {bounds_lonlat}")
+                rr, cc = np.where(inside)
+                sl = (slice(rr.min(), rr.max() + 1), slice(cc.min(), cc.max() + 1))
+                box.update(sl=sl, lat=g["lat"][sl].copy(), lon=lon[sl].copy())
+        return t, (g["u"][box["sl"]].copy(), g["v"][box["sl"]].copy())
 
     with ThreadPoolExecutor(max(1, n_threads)) as ex:
         got = dict(ex.map(one, times))
-    first = next((g for g in got.values() if g is not None), None)
-    if first is None:
+    if not box:
         raise RuntimeError(f"No HRRR hours retrieved for {times[0]}..{times[-1]}")
+    lat, lon = box["lat"], box["lon"]
 
-    lon = ((first["lon"] + 180.0) % 360.0) - 180.0
-    lat = first["lat"]
-    min_lon, min_lat, max_lon, max_lat = bounds_lonlat
-    inside = (lon >= min_lon) & (lon <= max_lon) & (lat >= min_lat) & (lat <= max_lat)
-    if not inside.any():
-        raise ValueError(f"No HRRR cells inside {bounds_lonlat}")
-    rr, cc = np.where(inside)
-    sl = (slice(rr.min(), rr.max() + 1), slice(cc.min(), cc.max() + 1))
-
-    u = np.full((len(times), *lat[sl].shape), np.nan, dtype="float32")
+    u = np.full((len(times), *lat.shape), np.nan, dtype="float32")
     v = u.copy()
     missing = []
     for i, t in enumerate(times):
-        g = got[t]
-        if g is None:
+        if got[t] is None:
             missing.append(t)
             continue
-        u[i], v[i] = g["u"][sl], g["v"][sl]
+        u[i], v[i] = got[t]
     if missing:
         flags = np.isin(times, pd.DatetimeIndex(missing))
         gap = longest_true_run(flags)
@@ -1191,9 +1189,9 @@ def fetch_hrrr_wind_grid(times, bounds_lonlat, cache_dir=None, *, n_threads: int
             flat = pd.DataFrame(arr.reshape(len(times), -1)).interpolate(limit_direction="both")
             arr[:] = flat.to_numpy(dtype="float32").reshape(arr.shape)
     if verbose:
-        print(f"[fetch_hrrr_wind_grid] {len(times)} h, {lat[sl].shape[0]}x{lat[sl].shape[1]} cells, "
+        print(f"[fetch_hrrr_wind_grid] {len(times)} h, {lat.shape[0]}x{lat.shape[1]} cells, "
               f"{len(missing)} missing hour(s) interpolated")
-    return {"u": u, "v": v, "lat": lat[sl], "lon": lon[sl], "times": times, "missing": missing}
+    return {"u": u, "v": v, "lat": lat, "lon": lon, "times": times, "missing": missing}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1297,12 +1295,6 @@ def hrrr_fields(valid_time, fields=("uv10", "gust"), fxx: int = 0, cache_dir=Non
         else:
             out[f] = g["values"]
     return out
-
-
-def _unit_xyz(lat, lon) -> np.ndarray:
-    """Points on the unit sphere, so nearest-neighbour search is by true distance (degrees are not)."""
-    la, lo = np.radians(np.asarray(lat, dtype="float64")).ravel(), np.radians(np.asarray(lon, dtype="float64")).ravel()
-    return np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
 
 
 _SAMPLE_COLUMNS = {"uv10": ("u10_ms", "v10_ms"), "gust": ("gust_ms",)}

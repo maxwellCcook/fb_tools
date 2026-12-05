@@ -140,6 +140,10 @@ The audit plan from 2026-11-23, in order. Items marked *(decision)* wait on Max.
 7. ELMFIRE spike in Docker: suppression, building spread, Monte Carlo burn probability, pairing noise.
 8. Burn probability *(decision)*: conditional only, anchored to FSim, scaled by fire occurrence, or calibrated annual.
 
+**Next session starts here (2026-12-04):** choose the short §5b fuel-break scenario — options and the evidence are
+in `pyre_decisions.md`, entry "01f re-run with rotated winds". Then item 5's engine-neutral core, or item 6 if the
+November–March exports are on disk. Audit items 1–4 and most of 5 are closed.
+
 Open questions recorded with the findings: whether GS1 with no canopy is the intended post-clear-cut fuel;
 why the engine's arrival raster skips cells.
 

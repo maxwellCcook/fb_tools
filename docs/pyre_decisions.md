@@ -686,3 +686,42 @@ the engine's `order_frontier_cells` → `score_frontier_cells` → `select_front
 - **Left in the notebook**: the fuel-break arm build-and-cache loop (§5b), the named-fire episode set-up, and
   per-arm `adjustments` through `build_runs` (2-D arrays do not pass `json.dumps`). 01f was edited, not re-run.
 
+## 2026-12-04 (01f re-run with rotated winds: evaluation, and the open §5b decision)
+
+01f ran clean after the wind rotation, slope and footprint changes (20 + 60 + 50 runs, 0 errors; commit `313dd60`).
+
+- **Checks that hold.** Σ BurnProb × area = mean fire size (16,074 ha) exactly; `n_ignited` written;
+  `aggregate_paired_deltas` on the 60 fuel-break runs gives the same net expected area as the per-run summaries
+  (+2,488 ha shaded, +1,300 ha clear cut) — its first run on real data.
+- **§6 ensemble is a demonstration, not a surface.** 58 % of fires touch the domain edge on day 1 and 80 % by day 7
+  (30 km-wide landscape, WNW wind, several of 10 sites on the east side). Split-half p90 |ΔBP| 0.28 against a
+  median BP of 0.12 (5 sites per half, BP in steps of 0.04). Site explains 57 % of log fire size, episode 21 %.
+  63 of the 88 fires behind the density surface lie outside the landscape.
+- **§5b fuel break (2018-06-15, 14 d, 20 seeds, 300 m on Overland Rd / James Canyon Dr).** The corridor is reached
+  at 23.9 h in every arm, with the fire already ~1,440 ha, and ~90 % of it burns in every arm. Mean intensity in
+  the break: 2,330 kW/m baseline → 1,240 shaded → 30 clear cut (indirect → equipment → hand).
+  Paired Δ area, clear cut − baseline, median [min, max] over 20 seeds: day 5 −19 ha [−45, +4]; day 6 −25 [−69,
+  −4] (20 of 20 negative); day 10 −150 [−258, −20] (20 of 20); day 11 −570 [−733, −391] (20 of 20); day 14 −45
+  [−17,283, +18,509]. Seed-to-seed sd of baseline area is 40–60 ha through day 11, then 1,100–6,200 ha. Shaded is
+  within ±12 ha at the median through day 10. Within a 7-day horizon the clear cut prevents ~27 ha and delays
+  ~108 ha by more than an hour (medians).
+- **The final-area comparison is noise.** A breakout between days 11 and 14 takes some seeds from ~17,000 to
+  30,000+ ha, and *which* seeds break out changes between arms (shaded: 7 treated-only, 4 baseline-only, 1 both;
+  clear cut: 4, 3, 2). Once the treatment changes the fire, the spotting draws no longer line up between arms, so
+  a late paired difference is two draws of the breakout. All 60 runs reach the domain edge.
+  **Rule from this: report paired area at a day before any arm's seed spread opens up, and report breakout as
+  counts.** Exact pairing is exact in the null and early; it is not a variance reduction for late, spot-driven
+  growth.
+- **Shadow agreement**: clear cut precision 0.93 / recall 0.65 at 10 min; shaded near chance (AUC 0.54).
+- **Open, Max to choose (asked 2026-12-04, deferred to a new session).** Max proposed a 5–7 day run to capture
+  the break's effect on a small fire start. The first 7 days are already in the 14-day runs and show a consistent
+  but < 1 % effect, because the fire is large and intense when it meets the break. Options put to him:
+  (1) **smaller fire at the break** — keep 7 days, move the ignition ~1–2 km upwind of the road so the fire meets
+  the break in its first hours (recommended; point to be picked from the baseline arrival raster and confirmed);
+  (2) same fire with suppression — step every arm with `pyre_firelines`, testing the break as a place line holds;
+  (3) same fire under a moderate episode (p75–p90); (4) same fire, 7 days only, paired Δ by day.
+  Nothing in 01f has been changed for this yet (`CF_DAYS` is still 14).
+- **Small items noticed, not fixed**: cell 1 prints `crown_cover_threshold: 0.4` (engine state at import) beside
+  `CROWN_GATE = 0.0`; §8 prunes intensity and spread rate from all 110 runs, so their summaries cannot be
+  recomputed without re-running; the fuel-break episode had 10 of 336 HRRR hours interpolated.
+

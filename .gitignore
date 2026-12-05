@@ -10,6 +10,11 @@ FM/
 
 cache/
 
+# ignore local inputs and notebook outputs
+code/dev/inputs/RAWS/
+code/notebooks/active_fire/firms_cache/
+code/notebooks/active_fire/out/
+
 # ignore maps
 *.qgz
 
